@@ -4,8 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 environment=$1
 shift
-helm upgrade policy-controller oci://ghcr.io/sigstore/helm-charts/policy-controller --version 0.10.8 \
-  --install --wait --create-namespace --namespace cosign-system
+# Only once: the controller edits its own webhooks, and Helm refuses to change them again after that.
+helm status policy-controller --namespace cosign-system >/dev/null 2>&1 ||
+  helm install policy-controller oci://ghcr.io/sigstore/helm-charts/policy-controller --version 0.10.8 \
+    --wait --create-namespace --namespace cosign-system
 sed "s/@ENVIRONMENT@/$environment/" policy.yaml | kubectl apply -f -
 for app in "$@"; do
   kubectl apply -f - <<YAML
