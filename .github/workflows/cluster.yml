@@ -3,7 +3,8 @@ name: cluster
 on:
   workflow_dispatch:
   schedule: [{ cron: '17 5 * * *' }] # the images and the GitOps repo change without a change here
-  push: { branches: [main], paths: [cluster/**, .github/workflows/cluster.yml] }
+  push: { branches: [main] }
+  pull_request: # runs code from pull requests, so it gets no credentials
 
 permissions: { contents: read }
 
@@ -15,9 +16,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: kind create cluster --wait 120s
-      - run: cluster/setup.sh prod sample-app hostile-app
-      - run: cluster/argocd.sh prod sample-app
-      - run: cluster/test.sh # after Argo Rollouts, because kubectl has to know the kind Rollout
+      - run: ./setup.sh prod sample-app hostile-app
+      - run: ./argocd.sh prod sample-app
+      - run: ./test.sh # after Argo Rollouts, because kubectl has to know the kind Rollout
       - name: Wait until Argo CD runs the app
         run: |
           kubectl wait -n argocd --for=jsonpath='{.status.operationState.phase}'=Succeeded application/sample-app --timeout=300s
