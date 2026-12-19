@@ -1,0 +1,26 @@
+# Runs an app's tests against a new version, before users reach it. An app's file in the GitOps repo
+# can name this template and give it arguments, but Argo CD refuses a template from there.
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterAnalysisTemplate
+metadata: { name: post-deploy }
+spec:
+  args: [{ name: image }, { name: script }, { name: url }, { name: seconds }]
+  metrics:
+    - name: tests
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            template:
+              metadata: { labels: { delivery/post-deploy: "true" } }
+              spec:
+                automountServiceAccountToken: false
+                restartPolicy: Never
+                activeDeadlineSeconds: 1800 # an argument cannot set a number, so "timeout" applies the app's own limit
+                containers:
+                  - name: app
+                    image: "{{args.image}}"
+                    # The first shell stays process 1, which "timeout" could not stop.
+                    command: [sh, -c, 'timeout "$1" sh -c "$2"; exit $?', sh, "{{args.seconds}}", "{{args.script}}"]
+                    env: [{ name: APP_URL, value: "{{args.url}}" }]
+                    securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
