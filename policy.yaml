@@ -1,0 +1,77 @@
+# What one cluster admits. Each environment has a cluster of its own, and setup.sh fills in which.
+# The cluster trusts signatures only: neither the registry nor the GitOps repo can let an image in.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata: { name: released }
+spec:
+  images: [{ glob: "ghcr.io/poc-myci/**" }]
+  authorities:
+    - name: platform
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/poc-myci/delivery/.github/workflows/release.yml@refs/heads/stable
+      ctlog: { url: https://rekor.sigstore.dev }
+      signatureFormat: bundle
+      attestations:
+        - name: provenance
+          predicateType: https://slsa.dev/provenance/v1
+          policy:
+            type: cue
+            data: |
+              predicateType: "https://slsa.dev/provenance/v1"
+              predicate: buildDefinition: externalParameters: workflow: ref: "refs/heads/main"
+---
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata: { name: promoted }
+spec:
+  images: [{ glob: "ghcr.io/poc-myci/**" }]
+  authorities:
+    - name: platform
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/poc-myci/delivery/.github/workflows/release.yml@refs/heads/stable
+      ctlog: { url: https://rekor.sigstore.dev }
+      signatureFormat: bundle
+      attestations:
+        - name: promotion
+          predicateType: https://github.com/poc-myci/delivery/promotion/v1
+          policy:
+            type: cue
+            data: |
+              predicateType: "https://github.com/poc-myci/delivery/promotion/v1"
+              predicate: environment: "@ENVIRONMENT@"
+---
+# A valid image of one app must not run as another. Kubernetes checks this itself.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: own-image }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers] }
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers
+        + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+    - name: prefix
+      expression: "'ghcr.io/poc-myci/' + namespaceObject.metadata.labels['delivery/app'] + '@sha256:'"
+  validations:
+    - expression: variables.containers.all(c, c.image.startsWith(variables.prefix))
+      message: this namespace runs only images of its own app, named by their digest
+    - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
+      message: ephemeral containers are not allowed
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: own-image }
+spec:
+  policyName: own-image
+  validationActions: [Deny]
+  matchResources: { namespaceSelector: { matchExpressions: [{ key: delivery/app, operator: Exists }] } }
