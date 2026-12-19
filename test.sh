@@ -5,7 +5,11 @@ set -uo pipefail
 failed=0
 
 gitops() { curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/environments/$1/$2.yaml"; }
-image() { gitops "$1" "$2" | grep -oE 'ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' | head -n 1; } # the tests after a deploy use the same image
+pod() { # ENVIRONMENT APP KIND - the pod that a Deployment or a Job in the GitOps repo starts
+  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce --arg kind "$3" '(.items[]? // .) | select(.kind == $kind)
+    | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .spec.template.metadata.labels}, spec: .spec.template.spec}'
+}
+image() { pod "$1" "$2" Deployment | jq -r '.spec.containers[0].image'; }
 by_tag() { # the digest of a tag, since the cluster refuses tags anyway
   local token
   token=$(curl -sSf "https://ghcr.io/token?scope=repository:poc-myci/$1:pull&service=ghcr.io" | jq -r .token)
@@ -14,21 +18,52 @@ by_tag() { # the digest of a tag, since the cluster refuses tags anyway
     "https://ghcr.io/v2/poc-myci/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }')"
 }
 
-expect() { # expect admitted|refused WHY NAMESPACE IMAGE [TEXT THAT THE REFUSAL MUST HAVE]
+expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MUST HAVE]
   local output result
-  if [[ ! "$4" =~ @sha256:[0-9a-f]{64}$ ]]; then echo "FAIL  $2: no digest found"; failed=1; return; fi
-  if output=$(kubectl run admission-test --restart=Never --dry-run=server -n "$3" --image="$4" 2>&1); then result=admitted; else result=refused; fi
+  if ! jq -e '.spec.containers[0].image | test("@sha256:[0-9a-f]{64}$")' >/dev/null 2>&1 <<<"$4"; then echo "FAIL  $2: no pod with a digest"; failed=1; return; fi
+  if output=$(kubectl create --dry-run=server -n "$3" -f - <<<"$4" 2>&1); then result=admitted; else result=refused; fi
   if [ "$result" = "$1" ] && grep -qF -- "${5:-}" <<<"$output"; then echo "ok    $result: $2"; else echo "FAIL  $result, expected $1: $2"; echo "$output" | cut -c1-900; failed=1; fi
 }
 
-good=$(image prod sample-app)
-expect admitted "the image that was promoted to prod" sample-app-prod "$good"
-expect refused "that image in another app's namespace" hostile-app-prod "$good" own-image
-expect refused "a released image that was promoted to dev only" hostile-app-prod "$(image dev hostile-app)" "failed policy: promoted"
-expect refused "an unsigned image" hostile-app-prod "$(by_tag hostile-app unsigned)" "failed policy: released"
-expect refused "an image that the app's own workflow signed" hostile-app-prod "$(by_tag hostile-app own-signature)" "failed policy: released"
-if output=$(kubectl run admission-test --restart=Never --dry-run=server -n sample-app-prod --image="$good" --command -- sleep 1 2>&1); then
-  echo "FAIL  admitted, expected refused: a good image with another command"; failed=1
-elif grep -qF "own command" <<<"$output"; then echo "ok    refused: a good image with another command"
-else echo "FAIL  refused for another reason: a good image with another command"; echo "$output" | cut -c1-900; failed=1; fi
+app=$(pod prod sample-app Deployment)
+tests=$(pod prod sample-app Job)
+with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }
+expect admitted "the app that was promoted to prod" sample-app-prod "$app"
+expect admitted "its tests after a deploy" sample-app-prod "$tests"
+
+# Which images
+expect refused "that image in another app's namespace" hostile-app-prod "$app" "only images of its own app"
+expect refused "a released image that was promoted to dev only" hostile-app-prod "$(with_image "$(image dev hostile-app)")" "failed policy: promoted"
+expect refused "an unsigned image" hostile-app-prod "$(with_image "$(by_tag hostile-app unsigned)")" "failed policy: released"
+expect refused "an image that the app's own workflow signed" hostile-app-prod "$(with_image "$(by_tag hostile-app own-signature)")" "failed policy: released"
+
+# What the GitOps repo says about a good image
+refuse() { # refuse WHY POD CHANGE TEXT
+  local changed
+  changed=$(jq -c "$3" <<<"$2") || { echo "FAIL  $1: the change is not valid"; failed=1; return; }
+  expect refused "$1" sample-app-prod "$changed" "$4"
+}
+code='{exec: {command: ["true"]}}'
+refuse "another command" "$app" '.spec.containers[0].command = ["sleep", "1"]' "own command"
+refuse "other arguments" "$app" '.spec.containers[0].args = ["1"]' "own command"
+refuse "another command in an init container" "$app" '.spec.initContainers = [.spec.containers[0] | del(.readinessProbe) | .name = "init" | .command = ["true"]]' "own command"
+refuse "tests without an end" "$tests" 'del(.spec.activeDeadlineSeconds)' "own command"
+refuse "a command after the start" "$app" ".spec.containers[0].lifecycle.postStart = $code" "hooks are not allowed"
+refuse "a command before the stop" "$app" ".spec.containers[0].lifecycle.preStop = $code" "hooks are not allowed"
+refuse "a command in a liveness probe" "$app" ".spec.containers[0].livenessProbe = $code" "hooks are not allowed"
+refuse "a command in a startup probe" "$app" ".spec.containers[0].startupProbe = $code" "hooks are not allowed"
+refuse "a command in a readiness probe" "$app" ".spec.containers[0].readinessProbe = $code" "hooks are not allowed"
+refuse "a hook in the tests" "$tests" ".spec.containers[0].lifecycle.postStart = $code" "hooks are not allowed"
+refuse "an environment variable" "$app" '.spec.containers[0].env = [{name: "NODE_OPTIONS", value: "--inspect"}]' "environment variables"
+refuse "the variable of the tests in the app" "$app" '.spec.containers[0].env = [{name: "APP_URL", value: "x"}]' "environment variables"
+refuse "another variable in the tests" "$tests" '.spec.containers[0].env += [{name: "NODE_OPTIONS", value: "--inspect"}]' "environment variables"
+refuse "a variable from a secret in the tests" "$tests" '.spec.containers[0].env = [{name: "APP_URL", valueFrom: {secretKeyRef: {name: "a", key: "b"}}}]' "environment variables"
+refuse "variables from a secret" "$app" '.spec.containers[0].envFrom = [{secretRef: {name: "a"}}]' "environment variables"
+refuse "another working directory" "$app" '.spec.containers[0].workingDir = "/tmp"' "working directory"
+refuse "a mounted secret" "$app" '.spec.volumes = [{name: "a", secret: {secretName: "a"}}] | .spec.containers[0].volumeMounts = [{name: "a", mountPath: "/a"}]' "volumes are not allowed"
+refuse "a service account token" "$app" '.spec.automountServiceAccountToken = true' "service account token"
+refuse "a service account token that nobody asked for" "$app" 'del(.spec.automountServiceAccountToken)' "service account token"
+refuse "root, for the pod" "$app" '.spec.securityContext.runAsUser = 0' "which user"
+refuse "root, for the container" "$app" '.spec.containers[0].securityContext.runAsUser = 0' "which user"
+refuse "the root group" "$app" '.spec.containers[0].securityContext.runAsGroup = 0' "which user"
 exit $failed
