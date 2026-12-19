@@ -15,6 +15,9 @@ elif ! kubectl get secret -n argocd argocd-notifications-secret >/dev/null 2>&1;
 fi
 helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.20.12 \
   --wait --timeout 10m --create-namespace --namespace argocd --values argocd-values.yaml
+helm upgrade --install argo-rollouts oci://ghcr.io/argoproj/argo-helm/argo-rollouts --version 2.44.1 \
+  --wait --timeout 10m --create-namespace --namespace argo-rollouts --set controller.replicas=1
+kubectl apply -f analysis.yaml
 for app in "$@"; do
   sed "s/@APP@/$app/g; s/@ENVIRONMENT@/$environment/g" argocd-app.yaml | kubectl apply -f -
 done

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Checks what the current cluster admits, after "setup.sh prod sample-app hostile-app". It uses the
+# Checks what the current cluster admits, after "setup.sh prod sample-app hostile-app" and "argocd.sh prod". It uses the
 # real images of the proof of concept, and what the GitOps repo says about them.
 set -uo pipefail
 failed=0
 
 gitops() { curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/environments/$1/$2.yaml"; }
-pod() { # ENVIRONMENT APP KIND - the pod that a Deployment or a Job in the GitOps repo starts
-  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce --arg kind "$3" '(.items[]? // .) | select(.kind == $kind)
+pod() { # ENVIRONMENT APP - the pod of the app that the GitOps repo describes
+  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout" or .kind == "Deployment")
     | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .spec.template.metadata.labels}, spec: .spec.template.spec}'
 }
-image() { pod "$1" "$2" Deployment | jq -r '.spec.containers[0].image'; }
+image() { pod "$1" "$2" | jq -r '.spec.containers[0].image'; }
 by_tag() { # the digest of a tag, since the cluster refuses tags anyway
   local token
   token=$(curl -sSf "https://ghcr.io/token?scope=repository:poc-myci/$1:pull&service=ghcr.io" | jq -r .token)
@@ -25,11 +25,12 @@ expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MU
   if [ "$result" = "$1" ] && grep -qF -- "${5:-}" <<<"$output"; then echo "ok    $result: $2"; else echo "FAIL  $result, expected $1: $2"; echo "$output" | cut -c1-900; failed=1; fi
 }
 
-app=$(pod prod sample-app Deployment)
-tests=$(pod prod sample-app Job)
+app=$(pod prod sample-app)
+tests=$(kubectl create --dry-run=client -o json -f "$(dirname "$0")/analysis.yaml" | jq -c --arg image "$(image prod sample-app)" '.spec.metrics[0].provider.job.spec.template
+  | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .metadata.labels}, spec: .spec} | .spec.containers[0].image = $image')
 with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }
 expect admitted "the app that was promoted to prod" sample-app-prod "$app"
-expect admitted "its tests after a deploy" sample-app-prod "$tests"
+expect admitted "the tests of a new version" sample-app-prod "$tests"
 
 # Which images
 expect refused "that image in another app's namespace" hostile-app-prod "$app" "only images of its own app"
