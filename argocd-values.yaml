@@ -1,0 +1,9 @@
+# Argo CD, with only the parts that this platform uses.
+dex: { enabled: false }
+notifications: { enabled: false }
+applicationSet: { replicas: 0 }
+configs:
+  cm:
+    # GitHub cannot reach a local cluster to announce a change, so Argo CD looks often.
+    timeout.reconciliation: 30s
+    timeout.reconciliation.jitter: 10s

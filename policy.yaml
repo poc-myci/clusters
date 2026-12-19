@@ -65,6 +65,9 @@ spec:
   validations:
     - expression: variables.containers.all(c, c.image.startsWith(variables.prefix))
       message: this namespace runs only images of its own app, named by their digest
+    # The signature covers the image and not what the GitOps repo says about it.
+    - expression: "variables.containers.all(c, !has(c.command) && !has(c.args))"
+      message: an image runs only its own command
     - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
       message: ephemeral containers are not allowed
 ---

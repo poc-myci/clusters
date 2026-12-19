@@ -1,0 +1,26 @@
+# One app in one environment. argocd.sh fills in which.
+# The project is what keeps the app's file in its place: one namespace, and only kinds that the platform writes.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: { name: "@APP@", namespace: argocd }
+spec:
+  sourceRepos: [https://github.com/poc-myci/gitops.git]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }]
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: [{ group: apps, kind: Deployment }]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: { name: "@APP@", namespace: argocd }
+spec:
+  project: "@APP@"
+  source:
+    repoURL: https://github.com/poc-myci/gitops.git
+    targetRevision: main
+    path: environments/@ENVIRONMENT@
+    directory: { include: "@APP@.yaml" }
+  destination: { server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    # setup.sh makes the namespace, because its labels switch on the image policy.
+    syncOptions: [CreateNamespace=false]

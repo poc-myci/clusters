@@ -1,7 +1,8 @@
-# Checks in a temporary cluster which of the proof of concept's real images are admitted to prod.
+# Checks in a temporary cluster which of the proof of concept's real images are admitted to prod, and that Argo CD runs what the GitOps repo says.
 name: cluster
 on:
   workflow_dispatch:
+  schedule: [{ cron: '17 5 * * *' }] # the images and the GitOps repo change without a change here
   push: { branches: [main], paths: [cluster/**, .github/workflows/cluster.yml] }
 
 permissions: { contents: read }
@@ -16,3 +17,9 @@ jobs:
       - run: kind create cluster --wait 120s
       - run: cluster/setup.sh prod sample-app hostile-app
       - run: cluster/test.sh
+      - run: cluster/argocd.sh prod sample-app
+      - name: Wait until Argo CD runs the app
+        run: |
+          kubectl wait -n sample-app-prod --for=create deployment/sample-app --timeout=120s
+          kubectl rollout status -n sample-app-prod deployment/sample-app --timeout=120s
+          kubectl wait -n argocd --for=jsonpath='{.status.sync.status}'=Synced application/sample-app --timeout=60s
