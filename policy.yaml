@@ -20,8 +20,9 @@ spec:
           policy:
             type: cue
             data: |
+              // Any branch may go to dev and staging. A cluster cannot check ancestry, so prod relies on the
+              // promotion below: release.yml signs one for prod only when the commit is in main or a release/ branch.
               predicateType: "https://slsa.dev/provenance/v1"
-              predicate: buildDefinition: externalParameters: workflow: ref: "refs/heads/main"
 ---
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
