@@ -7,7 +7,7 @@ spec:
   sourceRepos: [https://github.com/poc-myci/gitops.git]
   destinations: [{ server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }]
   clusterResourceWhitelist: []
-  namespaceResourceWhitelist: [{ group: apps, kind: Deployment }]
+  namespaceResourceWhitelist: [{ group: apps, kind: Deployment }, { group: "", kind: Service }, { group: batch, kind: Job }]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

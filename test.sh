@@ -5,7 +5,7 @@ set -uo pipefail
 failed=0
 
 gitops() { curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/environments/$1/$2.yaml"; }
-image() { gitops "$1" "$2" | grep -oE 'ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}'; }
+image() { gitops "$1" "$2" | grep -oE 'ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' | head -n 1; } # the tests after a deploy use the same image
 by_tag() { # the digest of a tag, since the cluster refuses tags anyway
   local token
   token=$(curl -sSf "https://ghcr.io/token?scope=repository:poc-myci/$1:pull&service=ghcr.io" | jq -r .token)
