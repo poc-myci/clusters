@@ -6,7 +6,7 @@ failed=0
 
 gitops() { curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/environments/$1/$2.yaml"; }
 pod() { # ENVIRONMENT APP - the pod of the app that the GitOps repo describes
-  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout" or .kind == "Deployment")
+  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout")
     | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .spec.template.metadata.labels}, spec: .spec.template.spec}'
 }
 image() { pod "$1" "$2" | jq -r '.spec.containers[0].image'; }
@@ -67,4 +67,8 @@ refuse "a service account token that nobody asked for" "$app" 'del(.spec.automou
 refuse "root, for the pod" "$app" '.spec.securityContext.runAsUser = 0' "which user"
 refuse "root, for the container" "$app" '.spec.containers[0].securityContext.runAsUser = 0' "which user"
 refuse "the root group" "$app" '.spec.containers[0].securityContext.runAsGroup = 0' "which user"
+refuse "an image that may run as root" "$app" 'del(.spec.containers[0].securityContext.runAsNonRoot)' "runAsNonRoot"
+refuse "a container that allows root" "$app" '.spec.containers[0].securityContext.runAsNonRoot = false' "runAsNonRoot"
+refuse "an init container that may run as root" "$app" '.spec.initContainers = [.spec.containers[0] | del(.readinessProbe, .securityContext) | .name = "init"]' "runAsNonRoot"
+refuse "tests that may run as root" "$tests" 'del(.spec.containers[0].securityContext)' "runAsNonRoot"
 exit $failed

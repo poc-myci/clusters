@@ -7,8 +7,7 @@ spec:
   sourceRepos: [https://github.com/poc-myci/gitops.git]
   destinations: [{ server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }]
   clusterResourceWhitelist: []
-  # A Deployment is what apps had before Argo Rollouts. Remove it once each app has a Rollout.
-  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: apps, kind: Deployment }, { group: "", kind: Service }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }]
+  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
