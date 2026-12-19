@@ -74,6 +74,26 @@ spec:
     # The signature covers the image and not what the GitOps repo says about it.
     - expression: "variables.testing || variables.containers.all(c, !has(c.command) && !has(c.args))"
       message: an image runs only its own command
+    # Hooks and probes can run a command too. The platform writes one probe, which asks over HTTP.
+    - expression: >-
+        variables.containers.all(c, !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.startupProbe)
+        && (!has(c.readinessProbe) || has(c.readinessProbe.httpGet)))
+      message: hooks are not allowed, and the only probe is a readiness probe over HTTP
+    # A variable such as NODE_OPTIONS, or another folder, can make the same command run other code.
+    - expression: >-
+        variables.containers.all(c, !has(c.envFrom) && !has(c.workingDir)
+        && (!has(c.env) || c.env.all(e, variables.testing && e.name == 'APP_URL' && !has(e.valueFrom))))
+      message: only the platform sets environment variables, and the image sets its own working directory
+    # Before the volumes, because a token arrives as one, and the first refusal is the one that people see.
+    - expression: "has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken"
+      message: a pod gets no service account token
+    - expression: "!has(object.spec.volumes) || size(object.spec.volumes) == 0"
+      message: volumes are not allowed, and neither are the secrets in them
+    # An image may still choose root itself.
+    - expression: >-
+        (!has(object.spec.securityContext) || (!has(object.spec.securityContext.runAsUser) && !has(object.spec.securityContext.runAsGroup)))
+        && variables.containers.all(c, !has(c.securityContext) || (!has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup)))
+      message: only the image says which user it runs as
     - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
       message: ephemeral containers are not allowed
 ---
