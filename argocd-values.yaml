@@ -1,6 +1,35 @@
 # Argo CD, with only the parts that this platform uses.
 dex: { enabled: false }
-notifications: { enabled: false }
+# Reports to GitHub how each deploy went, as a commit status in the GitOps repo. A release waits for it.
+notifications:
+  secret: { create: false } # argocd.sh makes it
+  notifiers:
+    service.github: |
+      appID: 6301006
+      installationID: 194925878
+      privateKey: $github-privateKey
+  templates:
+    template.worked: |
+      message: "{{.app.metadata.name}} works"
+      github:
+        repoURLPath: "{{.app.spec.source.repoURL}}"
+        revisionPath: "{{.app.status.operationState.syncResult.revision}}"
+        status: { state: success, label: "argocd/{{.app.spec.destination.namespace}}", targetURL: "https://github.com/poc-myci/gitops" }
+    template.failed: |
+      message: "{{.app.metadata.name}} failed"
+      github:
+        repoURLPath: "{{.app.spec.source.repoURL}}"
+        revisionPath: "{{.app.status.operationState.syncResult.revision}}"
+        status: { state: failure, label: "argocd/{{.app.spec.destination.namespace}}", targetURL: "https://github.com/poc-myci/gitops" }
+  triggers:
+    # The result of the sync, and not the health: an app stays healthy when its tests fail.
+    trigger.on-result: |
+      - when: app.status.operationState != nil and app.status.operationState.phase == 'Succeeded'
+        oncePer: app.status.operationState.finishedAt
+        send: [worked]
+      - when: app.status.operationState != nil and app.status.operationState.phase in ['Failed', 'Error']
+        oncePer: app.status.operationState.finishedAt
+        send: [failed]
 applicationSet: { replicas: 0 }
 configs:
   cm:

@@ -11,7 +11,10 @@ spec:
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
-metadata: { name: "@APP@", namespace: argocd }
+metadata:
+  name: "@APP@"
+  namespace: argocd
+  annotations: { notifications.argoproj.io/subscribe.on-result.github: "" }
 spec:
   project: "@APP@"
   source:
@@ -22,5 +25,6 @@ spec:
   destination: { server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    retry: { limit: 1, backoff: { duration: 10s } }
     # setup.sh makes the namespace, because its labels switch on the image policy.
     syncOptions: [CreateNamespace=false]
