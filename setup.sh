@@ -8,7 +8,12 @@ shift
 helm status policy-controller --namespace cosign-system >/dev/null 2>&1 ||
   helm install policy-controller oci://ghcr.io/sigstore/helm-charts/policy-controller --version 0.10.8 \
     --wait --create-namespace --namespace cosign-system
-sed "s/@ENVIRONMENT@/$environment/" policy.yaml | kubectl apply -f -
+# The controller's webhook can take a moment to answer after Helm calls it ready.
+for attempt in {1..30}; do
+  sed "s/@ENVIRONMENT@/$environment/" policy.yaml | kubectl apply -f - && break
+  [ "$attempt" -lt 30 ] || { echo "The image policy could not be applied." >&2; exit 1; }
+  sleep 2
+done
 for app in "$@"; do
   kubectl apply -f - <<YAML
 apiVersion: v1
