@@ -89,11 +89,13 @@ spec:
       message: a pod gets no service account token
     - expression: "!has(object.spec.volumes) || size(object.spec.volumes) == 0"
       message: volumes are not allowed, and neither are the secrets in them
-    # An image may still choose root itself.
     - expression: >-
         (!has(object.spec.securityContext) || (!has(object.spec.securityContext.runAsUser) && !has(object.spec.securityContext.runAsGroup)))
         && variables.containers.all(c, !has(c.securityContext) || (!has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup)))
       message: only the image says which user it runs as
+    # Kubernetes then refuses to start an image that chose root.
+    - expression: "variables.containers.all(c, has(c.securityContext) && has(c.securityContext.runAsNonRoot) && c.securityContext.runAsNonRoot)"
+      message: a container has to say runAsNonRoot
     - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
       message: ephemeral containers are not allowed
 ---
