@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# usage: up.sh ENVIRONMENT APP... - starts a local cluster that runs what the GitOps repo says about ENVIRONMENT. Safe to repeat
+# usage: up.sh ENVIRONMENT - starts a local cluster that runs what the GitOps repo says about ENVIRONMENT. Safe to repeat
 #
 # k3s runs in Docker, through k3d, because a machine can hold only one k3s of its own.
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./local.sh "${1:-}"
-[ $# -ge 2 ] || { echo "usage: up.sh ENVIRONMENT APP..." >&2; exit 1; }
 
 K3S=rancher/k3s:v1.35.5-k3s1@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65
 
@@ -21,6 +20,6 @@ mkdir -p "$(dirname "$KUBECONFIG")"
 (umask 077 && k3d kubeconfig get "$cluster" > "$KUBECONFIG")
 kubectl wait --for=condition=Ready node --all --timeout=120s
 
-./setup.sh "$@" # first, so that nothing is deployed before the image policy exists
-./argocd.sh "$@"
+./setup.sh "$1" # first, so that nothing is deployed before the image policy exists
+./argocd.sh "$1"
 echo "up: export KUBECONFIG=$KUBECONFIG"

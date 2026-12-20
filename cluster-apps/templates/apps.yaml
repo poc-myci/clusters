@@ -1,0 +1,50 @@
+{{- range .Values.apps }}
+{{- if has $.Values.environment .environments }}
+{{- $namespace := printf "%s-%s" .app $.Values.environment }}
+---
+# Its labels switch on the policies in policy.yaml, so it comes first.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  labels:
+    delivery/app: {{ .app }}
+    policy.sigstore.dev/include: "true"
+    pod-security.kubernetes.io/enforce: baseline
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+---
+# The project is what keeps the app in its place: one namespace, and only kinds that the chart writes.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: { name: {{ .app }}, namespace: argocd, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec:
+  sourceRepos: [{{ $.Values.clusters }}, {{ $.Values.gitops }}]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: {{ $namespace }} }]
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .app }}
+  namespace: argocd
+  annotations: { notifications.argoproj.io/subscribe.on-result.github: "" }
+spec:
+  project: {{ .app }}
+  sources:
+    - repoURL: {{ $.Values.clusters }}
+      targetRevision: {{ quote $.Values.revision }}
+      path: chart
+      helm:
+        valueFiles: [$gitops/releases/{{ $.Values.environment }}/{{ .app }}.yaml]
+        ignoreMissingValueFiles: true # an app without a release here yet
+    # The second one, because argocd-values.yaml reports the revision with this number.
+    - { repoURL: {{ $.Values.gitops }}, targetRevision: main, ref: gitops }
+  destination: { server: https://kubernetes.default.svc, namespace: {{ $namespace }} }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 1, backoff: { duration: 10s } }
+    # The namespace is made above, because its labels switch on the image policy.
+    syncOptions: [CreateNamespace=false]
+{{- end }}
+{{- end }}

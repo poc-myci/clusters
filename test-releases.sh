@@ -17,6 +17,7 @@ push() { # push REPO - commits a tar of files from stdin, and prints the commit
     tar x; git add -A; git -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m test; git rev-parse HEAD' "$1"
 }
 chart=$(tar c chart | push clusters.git)
+kubectl delete application cluster-apps -n argocd --ignore-not-found # only the apps of this test
 
 record() { # record NUMBER FIRST [TESTS] [PATH] - a release of $app, whose commit is the number 40 times
   printf 'version: 1\napp: %s\nenvironment: prod\nimage: %s\ncommit: "%s"\nrun: https://github.com/poc-myci/test\nport: 8080\npath: %s\nfirst: %s\n' \
@@ -35,10 +36,9 @@ write() { # write - puts the record from stdin in the app's GitOps repo
   tar c -C "$folder" releases | push "$app.git"
   kubectl annotate application "$app" -n argocd argocd.argoproj.io/refresh=normal --overwrite >/dev/null 2>&1 || true
 }
-create() { # tells Argo CD about the app, as argocd.sh does
-  kubectl create namespace "$app-prod"
-  kubectl label namespace "$app-prod" delivery/app=sample-app policy.sigstore.dev/include=true pod-security.kubernetes.io/enforce=baseline
-  sed "s/@APP@/$app/g; s/@ENVIRONMENT@/prod/g; s/@CHART@/$chart/g; s|https://github.com/poc-myci/gitops.git|git://git.default.svc/$app.git|g; s|https://github.com/poc-myci/|git://git.default.svc/|g" argocd-app.yaml | kubectl apply -f -
+create() { # tells Argo CD about the app, as cluster-apps/ does. It runs the image of sample-app
+  helm template apps cluster-apps --set "environment=prod,apps[0].app=$app,apps[0].environments={prod},clusters=git://git.default.svc/clusters.git,gitops=git://git.default.svc/$app.git" \
+    --set-string "revision=$chart" | sed 's|^\( *delivery/app:\).*|\1 sample-app|' | kubectl apply -f -
 }
 users() { # the number of the release that users reach
   local hash; hash=$(kubectl get service "$app" -n "$app-prod" -o json | jq -r '.spec.selector["rollouts-pod-template-hash"]')

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks what the current cluster admits, after "setup.sh prod sample-app hostile-app" and "argocd.sh prod". It uses the
+# Checks what the current cluster admits, after "setup.sh prod" and "argocd.sh prod". It uses the
 # real images of the proof of concept, and what the GitOps repo says about them.
 set -uo pipefail
 cd "$(dirname "$0")"

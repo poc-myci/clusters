@@ -8,9 +8,10 @@ What a cluster of the [delivery platform](https://github.com/poc-myci/delivery) 
 | `chart/` | Turns a release record from [`gitops`](https://github.com/poc-myci/gitops) into what the cluster runs. `values.schema.json` is the format of the record |
 | `chart-versions` | Which version of the chart each environment uses |
 | `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The chart names it |
-| `argocd-app.yaml` | One app in one environment: its chart and its record, where it may deploy, and which kinds |
+| `cluster-apps/` | The apps of one environment: a namespace for each, its chart and its record, where it may deploy, and which kinds |
+| `argocd-apps.yaml` | Lets Argo CD fill in `cluster-apps/` from the registry in `delivery`, so a new app appears by itself |
 | `argocd-values.yaml` | The settings of Argo CD |
-| `setup.sh` | Installs the policy and makes the namespaces |
+| `setup.sh` | Installs the policy |
 | `argocd.sh` | Installs Argo CD, which runs what `gitops` says, and Argo Rollouts, which lets users reach a new version only after its tests |
 | `test.sh` | Tries good and bad images and settings in a prod cluster |
 | `test-releases.sh` | Releases small apps in a temporary cluster. Bad releases must not reach users |
@@ -25,7 +26,7 @@ You need Docker, [k3d](https://k3d.io), kubectl and Helm. Each environment gets 
 
 ```sh
 export REPORTER_KEY=~/reporter.pem # the private key of the GitHub App poc-myci-reporter
-./up.sh dev sample-app hostile-app second-app # safe to repeat
+./up.sh dev # safe to repeat
 export KUBECONFIG=~/.local/state/poc-myci/dev.kubeconfig
 kubectl get applications -n argocd
 kubectl port-forward -n sample-app-dev service/sample-app 8080
