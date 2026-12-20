@@ -11,7 +11,7 @@ helm status policy-controller --namespace cosign-system >/dev/null 2>&1 ||
     --wait --create-namespace --namespace cosign-system
 # The controller's webhook can take a moment to answer after Helm calls it ready.
 for attempt in {1..30}; do
-  sed "s/@ENVIRONMENT@/$environment/; s#@BRANCHES@#$branches#; s#@EVENTS@#$events#" policy.yaml | kubectl apply -f - && break
+  sed "s/@ENVIRONMENT@/$environment/g; s#@BRANCHES@#$branches#; s#@EVENTS@#$events#" policy.yaml | kubectl apply -f - && break
   [ "$attempt" -lt 30 ] || { echo "The image policy could not be applied." >&2; exit 1; }
   sleep 2
 done

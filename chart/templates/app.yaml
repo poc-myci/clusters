@@ -37,6 +37,7 @@ spec:
         - { name: {{ quote .app }}, port: {{ .port }}, weight: 100 }
         - { name: {{ $preview }}, port: {{ .port }}, weight: 0 }
 ---
+{{- if or (not .access) (and .access .access.public) }}
 # Lets users in. The gateway is in mesh.yaml.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -46,6 +47,47 @@ spec:
   hostnames: [{{ .app }}.{{ .environment }}.localhost]
   rules: [{ backendRefs: [{ name: {{ quote .app }}, port: {{ .port }} }] }]
 ---
+{{- end }}
+{{- with .access }}
+{{- $callers := list }}
+{{- if .public }}{{ $callers = append $callers (printf "%s.poc-myci/ns/ingress/sa/ingress-istio" $.Values.environment) }}{{ end }}
+{{- range .callers }}{{ $callers = append $callers (printf "%s.poc-myci/ns/%s-%s/sa/%s" $.Values.environment . $.Values.environment .) }}{{ end }}
+# Who may call the app, for the policy in policy.yaml, which compares it with what was signed. It never has a pod.
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata: { name: callers, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  replicas: 0
+  selector: { matchLabels: { delivery/callers: {{ quote $.Values.app }} } }
+  template:
+    metadata:
+      labels: { delivery/callers: {{ quote $.Values.app }} }
+      annotations: { delivery/callers: {{ join "," $callers | quote }}, delivery/promotion: {{ toJson $.Values.promotion }} }
+    spec:
+      automountServiceAccountToken: false
+      containers: [{ name: app, image: {{ quote $.Values.image }} }]
+---
+# Without any caller, the app stays closed: see "nobody" in mesh.yaml.
+{{- if $callers }}
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: callers, namespace: {{ $namespace }}, labels: {{ $labels }}, annotations: { argocd.argoproj.io/sync-wave: "1" } }
+spec:
+  targetRefs: [{ group: "", kind: Service, name: {{ quote $.Values.app }} }]
+  action: ALLOW
+  rules: [{ from: [{ source: { principals: {{ toJson $callers }} } }] }]
+---
+{{- end }}
+# Only the tests of the app reach a new version directly.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: tests, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  targetRefs: [{ group: "", kind: Service, name: {{ $preview }} }]
+  action: ALLOW
+  rules: [{ from: [{ source: { principals: ["{{ $.Values.environment }}.poc-myci/ns/{{ $namespace }}/sa/{{ $tests }}"] } }] }]
+---
+{{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
 metadata:

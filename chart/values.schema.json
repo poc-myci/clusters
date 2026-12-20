@@ -8,7 +8,7 @@
     "additionalProperties": false,
     "required": ["version", "app", "environment", "image", "commit", "run", "port", "path", "first"],
     "properties": {
-      "version": { "enum": [1, 2] },
+      "version": { "enum": [1, 2, 3] },
       "app": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
       "environment": { "enum": ["dev", "staging", "prod"] },
       "image": { "type": "string", "pattern": "^ghcr\\.io/poc-myci/[a-z0-9._-]+@sha256:[0-9a-f]{64}$" },
@@ -35,6 +35,15 @@
         "additionalProperties": false,
         "patternProperties": { "^[A-Z][A-Z0-9_]*$": { "type": "string" } }
       },
+      "access": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["public", "callers"],
+        "properties": {
+          "public": { "type": "boolean" },
+          "callers": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" } }
+        }
+      },
       "postDeploy": {
         "type": "object",
         "additionalProperties": false,
@@ -45,8 +54,13 @@
         }
       }
     },
-    "if": { "properties": { "version": { "const": 2 } } },
-    "then": { "required": ["promotion", "replicas", "branch", "startedBy"] },
-    "else": { "$comment": "Version 1 knew no settings", "properties": { "promotion": false, "replicas": false, "resources": false, "env": false, "branch": false, "startedBy": false } }
+    "if": { "properties": { "version": { "enum": [2, 3] } } },
+    "then": {
+      "required": ["promotion", "replicas", "branch", "startedBy"],
+      "if": { "properties": { "version": { "const": 3 } } },
+      "then": { "required": ["access"] },
+      "else": { "$comment": "An app from before version 3 is open to every caller in the cluster", "properties": { "access": false } }
+    },
+    "else": { "$comment": "Version 1 knew no settings", "properties": { "access": false, "promotion": false, "replicas": false, "resources": false, "env": false, "branch": false, "startedBy": false } }
   }
 }

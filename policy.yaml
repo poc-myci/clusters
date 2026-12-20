@@ -96,8 +96,24 @@ spec:
         input.authorityMatches.platform.attestations.promotion[_].digest == concat(":", ["sha256", crypto.sha256(envelope)])
       }
 
+      # Who may call the app. The chart writes a ReplicaSet without pods that says it, and the policy signed-callers below
+      # reads it there. Only here can it be compared with what was signed.
+      annotations = object.get(pod.metadata, "annotations", {})
+      access = object.get(deploy, "access", {})
+      users = ["@ENVIRONMENT@.poc-myci/ns/ingress/sa/ingress-istio" | access.public == true]
+      apps = [p | c := object.get(access, "callers", [])[_]; p := sprintf("@ENVIRONMENT@.poc-myci/ns/%s-@ENVIRONMENT@/sa/%s", [c, c])]
+      isCompliant {
+        input.spec.replicas == 0
+        input.spec.template
+        not testing
+        deploy # or else an empty list would need no signature
+        annotations["delivery/callers"] == concat(",", array.concat(users, apps))
+        count(variables) == 0
+      }
+
       isCompliant {
         not testing
+        not annotations["delivery/callers"]
         deploy # or else a promotion that nobody signed would count as one without settings
         signed := {[name, value] | value := object.get(deploy, "env", {})[name]}
         every_container_has(signed)
@@ -177,5 +193,51 @@ kind: ValidatingAdmissionPolicyBinding
 metadata: { name: own-image }
 spec:
   policyName: own-image
+  validationActions: [Deny]
+  matchResources: { namespaceSelector: { matchExpressions: [{ key: delivery/app, operator: Exists }] } }
+---
+# An app is open only to the callers that were signed with its release. The chart writes both objects: the list as Istio
+# reads it, and a ReplicaSet "callers" with the same list, which the policy "settings" has compared with the signature.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: signed-callers }
+spec:
+  failurePolicy: Fail
+  paramKind: { apiVersion: apps/v1, kind: ReplicaSet }
+  matchConstraints:
+    resourceRules: [{ apiGroups: [security.istio.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [authorizationpolicies], resourceNames: [callers] }]
+  validations:
+    - expression: >-
+        has(object.spec.rules) && object.spec.rules.size() == 1 && object.spec.rules[0].from.size() == 1
+        && object.spec.rules[0].from[0].source.principals.join(',') == params.spec.template.metadata.annotations['delivery/callers']
+      message: these callers are not the ones that were signed with the release
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: signed-callers }
+spec:
+  policyName: signed-callers
+  paramRef: { name: callers, parameterNotFoundAction: Deny }
+  validationActions: [Deny]
+  matchResources: { namespaceSelector: { matchExpressions: [{ key: delivery/app, operator: Exists }] } }
+---
+# The platform writes the other two, and nothing in them comes from the GitOps repo. This is a policy of its own, because
+# Kubernetes refuses everything that signed-callers matches as long as there is no ReplicaSet "callers".
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: known-callers }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules: [{ apiGroups: [security.istio.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [authorizationpolicies] }]
+  validations:
+    - expression: "object.metadata.name in ['callers', 'tests', 'only-through-waypoint']"
+      message: only the platform says who may call an app
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: known-callers }
+spec:
+  policyName: known-callers
   validationActions: [Deny]
   matchResources: { namespaceSelector: { matchExpressions: [{ key: delivery/app, operator: Exists }] } }

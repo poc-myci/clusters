@@ -7,12 +7,13 @@ What a cluster of the [delivery platform](https://github.com/poc-myci/delivery) 
 | `policy.yaml` | Which images an environment admits, and which settings a pod may have. See [below](#what-a-signature-covers) |
 | `chart/` | Turns a release record from [`gitops`](https://github.com/poc-myci/gitops) into what the cluster runs. `values.schema.json` is the format of the record |
 | `chart-versions` | Which version of the chart each environment uses |
-| `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The chart names it |
+| `analysis.yaml` | What a new version has to pass: the app's own tests before users reach it, and then few errors for a part of the users. The chart names both |
+| `prometheus.yaml` | Counts the answers that users and apps get, for the second of these |
 | `cluster-apps/` | The apps of one environment: a namespace for each, its chart and its record, where it may deploy, and which kinds |
 | `argocd-apps.yaml` | Lets Argo CD fill in `cluster-apps/` from the registry in `delivery`, so a new app appears by itself |
 | `argocd-values.yaml`, `argo-rollouts-values.yaml` | The settings of Argo CD and Argo Rollouts |
 | `setup.sh` | Installs the policy |
-| `mesh.sh`, `mesh.yaml` | Installs Istio, which will split traffic and prove which app calls. No app uses it yet. See the [plan](https://github.com/poc-myci/delivery/blob/main/docs/service-mesh.md) |
+| `mesh.sh`, `mesh.yaml` | Installs Istio, which splits traffic, proves which app calls, and lets users in. See the [plan](https://github.com/poc-myci/delivery/blob/main/docs/service-mesh.md) |
 | `argocd.sh` | Installs Argo CD, which runs what `gitops` says, and Argo Rollouts, which lets users reach a new version only after its tests |
 | `test.sh` | Tries good and bad images and settings in a prod cluster |
 | `test-releases.sh` | Releases small apps in a temporary cluster. Bad releases must not reach users |
@@ -30,9 +31,11 @@ export REPORTER_KEY=~/reporter.pem # the private key of the GitHub App poc-myci-
 ./up.sh dev # safe to repeat
 export KUBECONFIG=~/.local/state/poc-myci/dev.kubeconfig
 kubectl get applications -n argocd
-kubectl port-forward -n sample-app-dev service/sample-app 8080
+kubectl port-forward -n ingress service/ingress-istio 8443:443 # then open https://sample-app.dev.localhost:8443
 ./down.sh dev # deletes the cluster and its data
 ```
+
+The browser warns about the certificate, because `mesh.sh` made it and nobody signed it. A port-forward to the Service of an app goes around the mesh. It shows no canary, and checks no caller.
 
 Argo CD looks for changes in `gitops` about every 30 seconds. It reports each result as a commit status there, and a release waits for that. So the cluster of an environment has to run while an app is released to it.
 
@@ -45,6 +48,12 @@ Prod admits only images from a push to `main` or to a `release/` branch. GitHub 
 `delivery` signs each promotion, with the image, the app's environment variables and the command of its tests. The cluster compares a pod with that signature, so the GitOps repo cannot change them either. The number of replicas and the resources are signed too, but not compared, because they cannot run code.
 
 The image policy can see a pod or the content of a signature, but not both. So the pod carries the signed promotion in the annotation `delivery/promotion`. The policy compares its SHA-256 with the digest of the promotion that the controller verified, and then trusts what it says.
+
+## Who may call an app
+
+An app names its callers in `delivery.yaml`, and `delivery` signs them with the release. Pods take only encrypted traffic that comes through the waypoint, which knows the caller by the account of its pod. An app from before version 3 of the record is still open to everything in the mesh.
+
+The GitOps repo cannot change the list. The image policy can read a signature only together with an image, so the chart also writes a ReplicaSet `callers` that never has a pod. The policy `settings` compares its list with the signature, and `signed-callers` compares the list for Istio with that ReplicaSet.
 
 ## Change a cluster
 

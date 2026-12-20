@@ -108,6 +108,29 @@ canary() {
   release "a rollback to the version before" Succeeded 1 < <(record 1 true "$good_tests")
   check "a rollback waits for nothing" "0 more analysis runs" "$(($(kubectl get analysisruns -n "$app-prod" --no-headers | wc -l) - runs)) more analysis runs"
 }
+# Who may call an app
+access() {
+  settings | sed '/^env:/d'; echo "access: { public: false, callers: [$1] }"
+}
+asks() { # asks CALLER URL - the answer that a caller gets
+  kubectl exec -n "$1-prod" caller -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$2" 2>/dev/null || true
+}
+callers() {
+  local caller pod
+  for caller in friend stranger; do
+    kubectl create namespace $caller-prod --dry-run=client -o yaml | kubectl label --local -f - istio.io/dataplane-mode=ambient -o yaml | kubectl apply -f -
+    kubectl create serviceaccount $caller -n $caller-prod
+    kubectl run caller -n $caller-prod --image=curlimages/curl:8.11.1 --overrides="{\"spec\":{\"serviceAccountName\":\"$caller\"}}" --command -- sleep infinity
+    kubectl wait -n $caller-prod --for=condition=Ready pod/caller --timeout=120s
+  done >/dev/null
+  release "the first version, for a friend" Succeeded 1 < <(record 1 true "$good_tests" | sed 's/^version: 1/version: 3/'; access friend)
+  check "who reaches it" "friend 200, stranger 403" "friend $(asks friend "http://$app.$app-prod:8080/"), stranger $(asks stranger "http://$app.$app-prod:8080/")"
+  check "who reaches a new version directly" "friend 403, stranger 403" "friend $(asks friend "http://$app-preview.$app-prod:8080/"), stranger $(asks stranger "http://$app-preview.$app-prod:8080/")"
+  pod=$(kubectl get pods -n "$app-prod" -l "app=$app" -o jsonpath='{.items[0].status.podIP}')
+  check "who reaches its pod directly" "friend 000, stranger 000" "friend $(asks friend "http://$pod:8080/"), stranger $(asks stranger "http://$pod:8080/")"
+  release "a new version, for somebody else" Succeeded 2 < <(record 2 false "$good_tests" | sed 's/^version: 1/version: 3/'; access stranger)
+  check "who reaches that one" "friend 403, stranger 200" "friend $(asks friend "http://$app.$app-prod:8080/"), stranger $(asks stranger "http://$app.$app-prod:8080/")"
+}
 sort_seen() { kubectl exec -n "$app-client" client -- sh -c 'sort /tmp/seen | uniq -c' | paste -sd' '; }
 first() { release "a first version with tests that fail" Failed 1 < <(record 1 true "false"); }
 empty() {
@@ -116,12 +139,12 @@ empty() {
 }
 
 good_tests=$good
-for app in updates failing slow unready canary first empty; do
+for app in updates failing slow unready canary callers first empty; do
   tar c -T /dev/null | push "$app.git" >/dev/null
   create >/dev/null
   # "|| touch" because a case that stops early has to fail too.
   ("$app" || touch "$logs/failed") > "$logs/$app" 2>&1 &
 done
 wait
-cat "$logs"/{updates,failing,slow,unready,canary,first,empty}
-[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 22 ] && [ ! -e "$logs/failed" ]
+cat "$logs"/{updates,failing,slow,unready,canary,callers,first,empty}
+[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 28 ] && [ ! -e "$logs/failed" ]
