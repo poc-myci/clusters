@@ -32,10 +32,12 @@ kind: HTTPRoute
 metadata: { name: {{ quote .app }}, namespace: {{ $namespace }}, labels: {{ $labels }} }
 spec:
   parentRefs: [{ group: "", kind: Service, name: {{ quote .app }}, port: {{ .port }} }]
+  # Written out as the API server fills them in. Argo Rollouts rewrites the rules, and Argo CD would see a difference.
   rules:
-    - backendRefs:
-        - { name: {{ quote .app }}, port: {{ .port }}, weight: 100 }
-        - { name: {{ $preview }}, port: {{ .port }}, weight: 0 }
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs:
+        - { group: "", kind: Service, name: {{ quote .app }}, port: {{ .port }}, weight: 100 }
+        - { group: "", kind: Service, name: {{ $preview }}, port: {{ .port }}, weight: 0 }
 ---
 {{- if or (not .access) (and .access .access.public) }}
 # Lets users in. The gateway is in mesh.yaml.
