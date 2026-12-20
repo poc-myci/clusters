@@ -11,7 +11,18 @@ metadata:
     delivery/app: {{ .app }}
     policy.sigstore.dev/include: "true"
     pod-security.kubernetes.io/enforce: baseline
+    istio.io/dataplane-mode: ambient
+    # Traffic from other apps and from users goes through the proxy in mesh.yaml.
+    istio.io/use-waypoint: waypoint
+    istio.io/use-waypoint-namespace: waypoint
+    istio.io/ingress-use-waypoint: "true"
   annotations: { argocd.argoproj.io/sync-wave: "-2" }
+---
+# Or else a caller could go around the waypoint, by the address of a pod.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: only-through-waypoint, namespace: {{ $namespace }}, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec: { action: ALLOW, rules: [{ from: [{ source: { principals: [{{ $.Values.environment }}.poc-myci/ns/waypoint/sa/waypoint] } }] }] }
 ---
 # The project is what keeps the app in its place: one namespace, and only kinds that the chart writes.
 apiVersion: argoproj.io/v1alpha1
@@ -21,7 +32,7 @@ spec:
   sourceRepos: [{{ $.Values.clusters }}, {{ $.Values.gitops }}]
   destinations: [{ server: https://kubernetes.default.svc, namespace: {{ $namespace }} }]
   clusterResourceWhitelist: []
-  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }]
+  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ServiceAccount }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }, { group: gateway.networking.k8s.io, kind: HTTPRoute }]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -45,6 +56,8 @@ spec:
     automated: { prune: true, selfHeal: true }
     retry: { limit: 1, backoff: { duration: 10s } }
     # The namespace is made above, because its labels switch on the image policy.
-    syncOptions: [CreateNamespace=false]
+    syncOptions: [CreateNamespace=false, RespectIgnoreDifferences=true]
+  # Argo Rollouts changes the weights while it releases, and Argo CD would change them back.
+  ignoreDifferences: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, jqPathExpressions: [".spec.rules[].backendRefs[].weight"] }]
 {{- end }}
 {{- end }}

@@ -43,6 +43,7 @@ jobs:
       - run: ./setup.sh prod
       - run: ./mesh.sh prod
       - run: ./argocd.sh prod
+        env: { CANARY_MEASUREMENTS: 4 } # or else each release here would take 8 minutes
       - run: ./test-releases.sh
 
   difference: # for the reviewer, because the GitOps repo shows only the records

@@ -19,5 +19,7 @@ helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd --version
   --wait --timeout 10m --create-namespace --namespace argocd --values argocd-values.yaml
 helm upgrade --install argo-rollouts oci://ghcr.io/argoproj/argo-helm/argo-rollouts --version 2.44.1 \
   --wait --timeout 10m --create-namespace --namespace argo-rollouts --values argo-rollouts-values.yaml
-kubectl apply -f analysis.yaml
+# How often a step of a canary looks at the errors, every 10 seconds: for 4 minutes in prod, and for 30 seconds elsewhere.
+measurements=${CANARY_MEASUREMENTS:-$([ "$environment" = prod ] && echo 25 || echo 4)}
+sed "s/@CANARY_MEASUREMENTS@/$measurements/" analysis.yaml | kubectl apply -f -
 sed "s/@ENVIRONMENT@/$environment/g; s/@CHART@/$chart/g" argocd-apps.yaml | kubectl apply -f -

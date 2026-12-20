@@ -26,19 +26,24 @@ expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MU
 }
 
 app=$(pod prod sample-app)
-tests=$(kubectl create --dry-run=client -o json -f analysis.yaml | jq -c --argjson rollout "$(rollout prod sample-app)" '
-  ([.spec.args[] | {name, value: (.value // "")}] + $rollout.spec.strategy.blueGreen.prePromotionAnalysis.args | map({key: .name, value}) | from_entries) as $args
+tests=$(sed 's/@CANARY_MEASUREMENTS@/1/' analysis.yaml | kubectl create --dry-run=client -o json -f - | jq -sc --argjson rollout "$(rollout prod sample-app)" '
+  (.[] | .items[]? // . | select(.metadata.name == "post-deploy"))
+  | ([.spec.args[] | {name, value: (.value // "")}] + [$rollout.spec.strategy.canary.steps[].analysis // empty | select(.templates[0].templateName == "post-deploy").args[]] | map({key: .name, value}) | from_entries) as $args
   | .spec.metrics[0].provider.job.spec.template | {apiVersion: "v1", kind: "Pod", metadata: (.metadata + {name: "admission-test"}), spec}
   | walk(if type == "string" then reduce ($args | to_entries[]) as {$key, $value} (.; split("{{args.\($key)}}") | join($value)) else . end)')
-with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }
+in_hostile_app() { jq -c --arg image "$1" '.spec.serviceAccountName = "hostile-app" | .spec.containers[0].image = $image' <<<"$app"; }
+# Kubernetes looks for the account of a pod before it asks any policy. Argo CD may not have made these yet, or never will.
+for account in sample-app-prod/sample-app sample-app-prod/sample-app-tests hostile-app-prod/hostile-app; do
+  kubectl create serviceaccount "${account#*/}" -n "${account%/*}" 2>/dev/null || true
+done
 expect admitted "the app that was promoted to prod" sample-app-prod "$app"
 expect admitted "the tests of a new version" sample-app-prod "$tests"
 
 # Which images
-expect refused "that image in another app's namespace" hostile-app-prod "$app" "only images of its own app"
-expect refused "a released image that was promoted to dev only" hostile-app-prod "$(with_image "$(image dev hostile-app)")" "failed policy: promoted"
-expect refused "an unsigned image" hostile-app-prod "$(with_image "$(by_tag hostile-app unsigned)")" "failed policy: released"
-expect refused "an image that the app's own workflow signed" hostile-app-prod "$(with_image "$(by_tag hostile-app own-signature)")" "failed policy: released"
+expect refused "that image in another app's namespace" hostile-app-prod "$(in_hostile_app "$(jq -r '.spec.containers[0].image' <<<"$app")")" "only images of its own app"
+expect refused "a released image that was promoted to dev only" hostile-app-prod "$(in_hostile_app "$(image dev hostile-app)")" "failed policy: promoted"
+expect refused "an unsigned image" hostile-app-prod "$(in_hostile_app "$(by_tag hostile-app unsigned)")" "failed policy: released"
+expect refused "an image that the app's own workflow signed" hostile-app-prod "$(in_hostile_app "$(by_tag hostile-app own-signature)")" "failed policy: released"
 
 # What the GitOps repo says about a good image
 refuse() { # refuse WHY POD CHANGE TEXT
