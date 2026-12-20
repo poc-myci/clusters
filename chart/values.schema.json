@@ -8,7 +8,7 @@
     "additionalProperties": false,
     "required": ["version", "app", "environment", "image", "commit", "run", "port", "path", "first"],
     "properties": {
-      "version": { "const": 1 },
+      "version": { "enum": [1, 2] },
       "app": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
       "environment": { "enum": ["dev", "staging", "prod"] },
       "image": { "type": "string", "pattern": "^ghcr\\.io/poc-myci/[a-z0-9._-]+@sha256:[0-9a-f]{64}$" },
@@ -17,6 +17,22 @@
       "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
       "path": { "type": "string", "pattern": "^/[A-Za-z0-9_./-]*$" },
       "first": { "type": "boolean" },
+      "promotion": { "type": "string", "minLength": 1, "description": "The signed envelope of the promotion, which the cluster compares the pod with" },
+      "replicas": { "type": "integer", "minimum": 1, "maximum": 10 },
+      "resources": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cpu", "memory"],
+        "properties": {
+          "cpu": { "type": "string", "pattern": "^[1-9][0-9]*m$" },
+          "memory": { "type": "string", "pattern": "^[1-9][0-9]*Mi$" }
+        }
+      },
+      "env": {
+        "type": "object",
+        "additionalProperties": false,
+        "patternProperties": { "^[A-Z][A-Z0-9_]*$": { "type": "string" } }
+      },
       "postDeploy": {
         "type": "object",
         "additionalProperties": false,
@@ -26,6 +42,9 @@
           "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 30 }
         }
       }
-    }
+    },
+    "if": { "properties": { "version": { "const": 2 } } },
+    "then": { "required": ["promotion", "replicas"] },
+    "else": { "$comment": "Version 1 knew no settings", "properties": { "promotion": false, "replicas": false, "resources": false, "env": false } }
   }
 }

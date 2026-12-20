@@ -46,6 +46,91 @@ spec:
               predicateType: "https://github.com/poc-myci/delivery/promotion/v1"
               predicate: environment: "@ENVIRONMENT@"
 ---
+# The signature covers the settings too, and not only the image. A pod carries the signed promotion as an annotation,
+# because the controller hides from this policy what a signature says. It does give the digest of each promotion that it
+# verified, so a pod cannot make one up.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata: { name: settings }
+spec:
+  images: [{ glob: "ghcr.io/poc-myci/**" }]
+  authorities:
+    - name: platform
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/poc-myci/delivery/.github/workflows/release.yml@refs/heads/stable
+      ctlog: { url: https://rekor.sigstore.dev }
+      signatureFormat: bundle
+      attestations:
+        - name: promotion
+          predicateType: https://github.com/poc-myci/delivery/promotion/v1
+          policy:
+            type: cue
+            data: |
+              predicateType: "https://github.com/poc-myci/delivery/promotion/v1"
+              predicate: environment: "@ENVIRONMENT@"
+  policy:
+    type: rego
+    includeSpec: true
+    includeObjectMeta: true
+    data: |
+      package sigstore
+
+      default isCompliant = false
+
+      # A ReplicaSet and a Job have a template of their pod.
+      pod = input.spec.template { input.spec.template }
+      pod = {"metadata": input.metadata, "spec": input.spec} { not input.spec.template }
+
+      envelope = object.get(object.get(pod.metadata, "annotations", {}), "delivery/promotion", "")
+      testing { pod.metadata.labels["delivery/post-deploy"] }
+      containers = array.concat(pod.spec.containers, object.get(pod.spec, "initContainers", []))
+      variables = {[e.name, object.get(e, "value", "")] | e := containers[_].env[_]}
+
+      # What the platform signed about this release: its settings and its tests.
+      deploy = json.unmarshal(base64.decode(json.unmarshal(envelope).payload)).predicate.deploy {
+        input.authorityMatches.platform.attestations.promotion[_].digest == concat(":", ["sha256", crypto.sha256(envelope)])
+      }
+
+      isCompliant {
+        not testing
+        deploy # or else a promotion that nobody signed would count as one without settings
+        signed := {[name, value] | value := object.get(deploy, "env", {})[name]}
+        every_container_has(signed)
+      }
+      every_container_has(signed) {
+        variables == signed
+        count([c | c := containers[_]; count(object.get(c, "env", [])) != count(signed)]) == 0
+      }
+
+      # The same tests start in two ways: see chart/ and analysis.yaml.
+      script = deploy.postDeploy.run
+      tests = {
+        ["sh", "-c", script],
+        ["sh", "-c", "timeout \"$1\" sh -c \"$2\"; exit $?", "sh", format_int(deploy.postDeploy.timeoutMinutes * 60, 10), script],
+      }
+      isCompliant {
+        testing
+        count(containers) == 1
+        tests[containers[0].command]
+        not containers[0].args
+        {name | [name, _] := variables[_]} == {"APP_URL"}
+      }
+
+      # Releases from before the settings were signed. To be removed once no environment runs one.
+      isCompliant {
+        envelope == ""
+        not testing
+        count(variables) == 0
+      }
+      isCompliant {
+        envelope == ""
+        testing
+        {name | [name, _] := variables[_]} == {"APP_URL"}
+      }
+---
 # A valid image of one app must not run as another. Kubernetes checks this itself.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -71,7 +156,7 @@ spec:
   validations:
     - expression: variables.containers.all(c, c.image.startsWith(variables.prefix))
       message: this namespace runs only images of its own app, named by their digest
-    # The signature covers the image and not what the GitOps repo says about it.
+    # The policy "settings" compares the command of the tests with what was signed.
     - expression: "variables.testing || variables.containers.all(c, !has(c.command) && !has(c.args))"
       message: an image runs only its own command
     # Hooks and probes can run a command too. The platform writes one probe, which asks over HTTP.
@@ -79,11 +164,9 @@ spec:
         variables.containers.all(c, !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.startupProbe)
         && (!has(c.readinessProbe) || has(c.readinessProbe.httpGet)))
       message: hooks are not allowed, and the only probe is a readiness probe over HTTP
-    # A variable such as NODE_OPTIONS, or another folder, can make the same command run other code.
-    - expression: >-
-        variables.containers.all(c, !has(c.envFrom) && !has(c.workingDir)
-        && (!has(c.env) || c.env.all(e, variables.testing && e.name == 'APP_URL' && !has(e.valueFrom))))
-      message: only the platform sets environment variables, and the image sets its own working directory
+    # The policy "settings" compares the values of variables with what was signed.
+    - expression: "variables.containers.all(c, !has(c.envFrom) && !has(c.workingDir) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))"
+      message: environment variables have a plain value, and the image sets its own working directory
     # Before the volumes, because a token arrives as one, and the first refusal is the one that people see.
     - expression: "has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken"
       message: a pod gets no service account token

@@ -5,10 +5,10 @@ set -uo pipefail
 cd "$(dirname "$0")"
 failed=0
 
-pod() { # ENVIRONMENT APP - the pod that the chart makes of the release in the GitOps repo
-  curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/releases/$1/$2.yaml" | helm template "$2" chart --namespace "$2-$1" --values - | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout")
-    | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .spec.template.metadata.labels}, spec: .spec.template.spec}'
+rollout() { # ENVIRONMENT APP - what the chart makes of the release in the GitOps repo
+  curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/releases/$1/$2.yaml" | helm template "$2" chart --namespace "$2-$1" --values - | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout")'
 }
+pod() { rollout "$1" "$2" | jq -c '{apiVersion: "v1", kind: "Pod", metadata: (.spec.template.metadata + {name: "admission-test"}), spec: .spec.template.spec}'; }
 image() { pod "$1" "$2" | jq -r '.spec.containers[0].image'; }
 by_tag() { # the digest of a tag, since the cluster refuses tags anyway
   local token
@@ -26,8 +26,10 @@ expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MU
 }
 
 app=$(pod prod sample-app)
-tests=$(kubectl create --dry-run=client -o json -f analysis.yaml | jq -c --arg image "$(image prod sample-app)" '.spec.metrics[0].provider.job.spec.template
-  | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .metadata.labels}, spec: .spec} | .spec.containers[0].image = $image')
+tests=$(kubectl create --dry-run=client -o json -f analysis.yaml | jq -c --argjson rollout "$(rollout prod sample-app)" '
+  ([.spec.args[] | {name, value: (.value // "")}] + $rollout.spec.strategy.blueGreen.prePromotionAnalysis.args | map({key: .name, value}) | from_entries) as $args
+  | .spec.metrics[0].provider.job.spec.template | {apiVersion: "v1", kind: "Pod", metadata: (.metadata + {name: "admission-test"}), spec}
+  | walk(if type == "string" then reduce ($args | to_entries[]) as {$key, $value} (.; split("{{args.\($key)}}") | join($value)) else . end)')
 with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }
 expect admitted "the app that was promoted to prod" sample-app-prod "$app"
 expect admitted "the tests of a new version" sample-app-prod "$tests"
@@ -55,10 +57,19 @@ refuse "a command in a liveness probe" "$app" ".spec.containers[0].livenessProbe
 refuse "a command in a startup probe" "$app" ".spec.containers[0].startupProbe = $code" "hooks are not allowed"
 refuse "a command in a readiness probe" "$app" ".spec.containers[0].readinessProbe = $code" "hooks are not allowed"
 refuse "a hook in the tests" "$tests" ".spec.containers[0].lifecycle.postStart = $code" "hooks are not allowed"
-refuse "an environment variable" "$app" '.spec.containers[0].env = [{name: "NODE_OPTIONS", value: "--inspect"}]' "environment variables"
-refuse "the variable of the tests in the app" "$app" '.spec.containers[0].env = [{name: "APP_URL", value: "x"}]' "environment variables"
-refuse "another variable in the tests" "$tests" '.spec.containers[0].env += [{name: "NODE_OPTIONS", value: "--inspect"}]' "environment variables"
+refuse "an environment variable" "$app" '.spec.containers[0].env = [{name: "NODE_OPTIONS", value: "--inspect"}]' "failed policy: settings"
+refuse "the variable of the tests in the app" "$app" '.spec.containers[0].env = [{name: "APP_URL", value: "x"}]' "failed policy: settings"
+refuse "another variable in the tests" "$tests" '.spec.containers[0].env += [{name: "NODE_OPTIONS", value: "--inspect"}]' "failed policy: settings"
 refuse "a variable from a secret in the tests" "$tests" '.spec.containers[0].env = [{name: "APP_URL", valueFrom: {secretKeyRef: {name: "a", key: "b"}}}]' "environment variables"
+if jq -e '.metadata.annotations["delivery/promotion"]' >/dev/null <<<"$app"; then
+  refuse "a promotion that nobody signed" "$app" '.metadata.annotations["delivery/promotion"] |= (fromjson | .payload |= (@base64d | fromjson | .predicate.deploy.env = {A: "b"} | tojson | @base64) | tojson) | .spec.containers[0].env = [{name: "A", value: "b"}]' "failed policy: settings"
+  refuse "the promotion to another environment" "$app" ".metadata.annotations[\"delivery/promotion\"] = $(pod staging sample-app | jq -c '.metadata.annotations["delivery/promotion"]')" "failed policy: settings"
+  refuse "other tests than the signed ones" "$tests" '.spec.containers[0].command[-1] = "true"' "failed policy: settings"
+  refuse "tests without their promotion" "$tests" 'del(.metadata.annotations)' "failed policy: settings"
+  if jq -e '.spec.containers[0].env' >/dev/null <<<"$app"; then refuse "an app without its settings" "$app" 'del(.spec.containers[0].env)' "failed policy: settings"; fi
+else
+  echo "skip  sample-app in prod has no signed settings yet"
+fi
 refuse "variables from a secret" "$app" '.spec.containers[0].envFrom = [{secretRef: {name: "a"}}]' "environment variables"
 refuse "another working directory" "$app" '.spec.containers[0].workingDir = "/tmp"' "working directory"
 refuse "a mounted secret" "$app" '.spec.volumes = [{name: "a", secret: {secretName: "a"}}] | .spec.containers[0].volumeMounts = [{name: "a", mountPath: "/a"}]' "volumes are not allowed"

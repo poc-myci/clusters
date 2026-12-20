@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 logs=$(mktemp -d)
+kubectl delete clusterimagepolicy settings # nobody signed the tests and the settings of these small apps. test.sh tries this policy
 image=$(curl -sSf https://raw.githubusercontent.com/poc-myci/gitops/main/releases/prod/sample-app.yaml | sed -n 's/^image: //p')
 
 # A Git server for the chart and for a GitOps repo per app, so that the apps cannot disturb each other.
@@ -22,6 +23,10 @@ record() { # record NUMBER FIRST [TESTS] [PATH] - a release of $app, whose commi
     "$app" "$image" "$(printf "%.0s$1" {1..40})" "${4:-/health}" "$2"
   [ -z "${3:-}" ] || jq -nr --arg run "$3" '"postDeploy: " + ({run: $run, timeoutMinutes: 1} | tojson)'
 }
+settings() { echo 'replicas: 2
+resources: { cpu: 10m, memory: 64Mi }
+env: { GREETING: "a \"b\" {{args.url}}" }
+promotion: "{\"payload\":\"a\\\"b\"}"'; }
 write() { # write - puts the record from stdin in the app's GitOps repo
   local folder; folder=$(mktemp -d)
   mkdir -p "$folder/releases/prod"; cat > "$folder/releases/prod/$app.yaml"
@@ -50,7 +55,7 @@ wget -qO- "$APP_URL/?name={{args.url}}" | grep Hello'
 
 updates() {
   release "the first version" Succeeded 1 < <(record 1 true "$good")
-  release "a new version" Succeeded 2 < <(record 2 false "$good")
+  release "a new version, with settings" Succeeded 2 < <(record 2 false "$good" | sed 's/^version: 1/version: 2/'; settings)
   release "a version without tests" Succeeded 3 < <(record 3 false)
   write < <(record 4 false; echo "command: [sh]") >/dev/null
   timeout 120 bash -c 'until kubectl get application "$0" -n argocd -o json | jq -e ".status.conditions[]? | select(.type == \"ComparisonError\" and (.message | contains(\"additional properties\")))" >/dev/null; do sleep 2; done' "$app" && result=refused || result="not refused"
