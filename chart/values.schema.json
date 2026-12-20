@@ -17,6 +17,8 @@
       "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
       "path": { "type": "string", "pattern": "^/[A-Za-z0-9_./-]*$" },
       "first": { "type": "boolean" },
+      "branch": { "type": "string", "minLength": 1, "maxLength": 255 },
+      "startedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
       "promotion": { "type": "string", "minLength": 1, "description": "The signed envelope of the promotion, which the cluster compares the pod with" },
       "replicas": { "type": "integer", "minimum": 1, "maximum": 10 },
       "resources": {
@@ -44,7 +46,7 @@
       }
     },
     "if": { "properties": { "version": { "const": 2 } } },
-    "then": { "required": ["promotion", "replicas"] },
-    "else": { "$comment": "Version 1 knew no settings", "properties": { "promotion": false, "replicas": false, "resources": false, "env": false } }
+    "then": { "required": ["promotion", "replicas", "branch", "startedBy"] },
+    "else": { "$comment": "Version 1 knew no settings", "properties": { "promotion": false, "replicas": false, "resources": false, "env": false, "branch": false, "startedBy": false } }
   }
 }

@@ -1,5 +1,6 @@
 # What one cluster admits. Each environment has a cluster of its own, and setup.sh fills in which.
-# The cluster trusts signatures only: neither the registry nor the GitOps repo can let an image in.
+# GitHub itself signs which branch an image comes from, and what started its run. Prod takes only what was merged into a
+# protected branch. The cluster trusts signatures only: neither the registry nor the GitOps repo can let an image in.
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
 metadata: { name: released }
@@ -21,7 +22,8 @@ spec:
             type: cue
             data: |
               predicateType: "https://slsa.dev/provenance/v1"
-              predicate: buildDefinition: externalParameters: workflow: ref: =~"^refs/heads/(main|release/.+)$" // both are protected in every app
+              predicate: buildDefinition: externalParameters: workflow: ref: =~"^refs/heads/(@BRANCHES@)$"
+              predicate: buildDefinition: internalParameters: github: event_name: =~"^(@EVENTS@)$"
 ---
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy

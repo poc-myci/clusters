@@ -23,7 +23,9 @@ record() { # record NUMBER FIRST [TESTS] [PATH] - a release of $app, whose commi
     "$app" "$image" "$(printf "%.0s$1" {1..40})" "${4:-/health}" "$2"
   [ -z "${3:-}" ] || jq -nr --arg run "$3" '"postDeploy: " + ({run: $run, timeoutMinutes: 1} | tojson)'
 }
-settings() { echo 'replicas: 2
+settings() { echo 'branch: main
+startedBy: test
+replicas: 2
 resources: { cpu: 10m, memory: 64Mi }
 env: { GREETING: "a \"b\" {{args.url}}" }
 promotion: "{\"payload\":\"a\\\"b\"}"'; }

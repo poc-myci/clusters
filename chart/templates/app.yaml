@@ -26,6 +26,10 @@ metadata:
   annotations:
     delivery/commit: {{ quote .commit }}
     delivery/run: {{ quote .run }}
+    {{- if .branch }}
+    delivery/branch: {{ toJson .branch }}
+    delivery/started-by: {{ toJson .startedBy }}
+    {{- end }}
     argocd.argoproj.io/sync-wave: "1"
 spec:
   {{- with .replicas }}

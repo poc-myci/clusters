@@ -34,6 +34,10 @@ kubectl port-forward -n sample-app-dev service/sample-app 8080
 
 Argo CD looks for changes in `gitops` about every 30 seconds. It reports each result as a commit status there, and a release waits for that. So the cluster of an environment has to run while an app is released to it.
 
+## Which branches
+
+Prod admits only images from a push to `main` or to a `release/` branch. GitHub itself signs the branch and the event in the provenance of the image, so the cluster does not have to trust `delivery` for it. Dev and staging admit images from every branch.
+
 ## What a signature covers
 
 `delivery` signs each promotion, with the image, the app's environment variables and the command of its tests. The cluster compares a pod with that signature, so the GitOps repo cannot change them either. The number of replicas and the resources are signed too, but not compared, because they cannot run code.
