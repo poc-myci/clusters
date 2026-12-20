@@ -21,6 +21,12 @@ kind: PeerAuthentication
 metadata: { name: default, namespace: istio-system }
 spec: { mtls: { mode: STRICT } }
 ---
+# An app without a list of callers is closed to everybody. Istio reads this one for every waypoint.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: nobody, namespace: istio-system }
+spec: { targetRefs: [{ group: gateway.networking.k8s.io, kind: GatewayClass, name: istio-waypoint }] }
+---
 # Users come in here. Istio makes the proxy for this Gateway and keeps it up to date.
 apiVersion: v1
 kind: Namespace
