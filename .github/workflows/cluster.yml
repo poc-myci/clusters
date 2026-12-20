@@ -21,8 +21,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: kind create cluster --wait 120s
-      - run: ./setup.sh prod sample-app hostile-app
-      - run: ./argocd.sh prod sample-app
+      - run: ./setup.sh prod
+      - run: ./argocd.sh prod
+      - name: Wait until Argo CD has read the apps from the registry
+        run: kubectl wait -n argocd --for=jsonpath='{.status.operationState.phase}'=Succeeded application/cluster-apps --timeout=300s
       - run: ./test.sh # after Argo Rollouts, because kubectl has to know the kind Rollout
       - name: Wait until Argo CD runs the app
         run: |

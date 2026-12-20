@@ -1,0 +1,18 @@
+# Lets Argo CD read the apps of this environment from the registry. argocd.sh fills in which environment. A new app appears
+# by itself once the branch stable of delivery has it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: { name: cluster-apps, namespace: argocd }
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/poc-myci/clusters.git
+      targetRevision: "@CHART@"
+      path: cluster-apps
+      helm:
+        valueFiles: [$registry/apps/apps.yaml]
+        parameters: [{ name: environment, value: "@ENVIRONMENT@" }, { name: revision, value: "@CHART@", forceString: true }]
+    - { repoURL: https://github.com/poc-myci/delivery.git, targetRevision: stable, ref: registry }
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  syncPolicy:
+    automated: { prune: false, selfHeal: true } # an app that leaves the registry is removed by a person, because its data would go too

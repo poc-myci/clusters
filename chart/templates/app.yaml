@@ -36,6 +36,11 @@ spec:
   replicas: {{ . }}
   {{- end }}
   progressDeadlineSeconds: 300 # then the deploy has failed
+  # When a release also changes the replicas, Argo Rollouts scales the old version first, and calls that healthy. Argo CD
+  # would then report a success before the new version was tested. A restart that is not done yet prevents this, because
+  # Argo Rollouts looks at it only together with the new version. The date is different for each release, and lies in the
+  # 1970s. All pods are newer, so none of them restarts.
+  restartAt: {{ dateInZone "2006-01-02T15:04:05Z" (regexReplaceAll "[^0-9]" (toJson . | sha256sum) "" | printf "1%s" | trunc 9 | int64) "UTC" | quote }}
   selector: { matchLabels: {{ $labels }} }
   strategy:
     blueGreen:

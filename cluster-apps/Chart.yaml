@@ -1,0 +1,4 @@
+# The apps of one environment, from the registry in the repo delivery. argocd.sh starts it, and from then on Argo CD keeps it up to date.
+apiVersion: v2
+name: cluster-apps
+version: 0.0.0 # not used: chart-versions names a commit of this repo

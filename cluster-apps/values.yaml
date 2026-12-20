@@ -1,0 +1,6 @@
+# The rest comes from apps/apps.yaml in the repo delivery. The tests use Git servers of their own.
+environment: ""
+revision: "" # the commit of this repo that has the chart for the apps
+clusters: https://github.com/poc-myci/clusters.git
+gitops: https://github.com/poc-myci/gitops.git
+apps: []
