@@ -1,5 +1,5 @@
 # Which commit of this repo each environment takes the chart from. A new chart goes to dev first,
 # then to staging and prod, with a release of sample-app in between. argocd.sh reads this file.
-dev 38cbbfb5d60d36d585715a01c6d2c7c04a5efead
-staging 38cbbfb5d60d36d585715a01c6d2c7c04a5efead
-prod 38cbbfb5d60d36d585715a01c6d2c7c04a5efead
+dev cae5877233c681dde7885f054656fadb36429efa
+staging cae5877233c681dde7885f054656fadb36429efa
+prod cae5877233c681dde7885f054656fadb36429efa
