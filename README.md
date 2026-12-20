@@ -5,15 +5,19 @@ What a cluster of the [delivery platform](https://github.com/poc-myci/delivery) 
 | Path | Purpose |
 | --- | --- |
 | `policy.yaml` | Which images an environment admits, and which settings a pod may have |
-| `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The files in [`gitops`](https://github.com/poc-myci/gitops) name it |
-| `argocd-app.yaml` | One app in one environment: where it may deploy, and which kinds |
+| `chart/` | Turns a release record from [`gitops`](https://github.com/poc-myci/gitops) into what the cluster runs. `values.schema.json` is the format of the record |
+| `chart-versions` | Which version of the chart each environment uses |
+| `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The chart names it |
+| `argocd-app.yaml` | One app in one environment: its chart and its record, where it may deploy, and which kinds |
 | `argocd-values.yaml` | The settings of Argo CD |
 | `setup.sh` | Installs the policy and makes the namespaces |
 | `argocd.sh` | Installs Argo CD, which runs what `gitops` says, and Argo Rollouts, which lets users reach a new version only after its tests |
 | `test.sh` | Tries good and bad images and settings in a prod cluster |
+| `test-releases.sh` | Releases small apps in a temporary cluster. Bad releases must not reach users |
+| `diff.sh` | Shows what a change of the chart does to each app |
 | `up.sh`, `down.sh`, `local.sh` | Start and delete a local cluster |
 
-The workflow `cluster` runs `setup.sh`, `argocd.sh` and `test.sh` in a temporary cluster, on every pull request and every night.
+The workflow `cluster` runs both tests in temporary clusters, on every pull request and every night. On a pull request it also shows the result of `diff.sh`.
 
 ## Run an environment on your machine
 
@@ -34,6 +38,12 @@ Argo CD looks for changes in `gitops` about every 30 seconds. It reports each re
 
 A merge changes no cluster. After it, run `up.sh` again for dev, then staging, then prod, and check each before the next.
 
-Some changes need `delivery` too, because `src/gitops.ts` there writes each app's Kubernetes YAML. Change the clusters first, and move `stable` in `delivery` after that. [The plan](https://github.com/poc-myci/delivery/blob/main/docs/split-clusters.md) says how this could become simpler.
+A change of the chart needs one more step, because each environment names the commit that it takes the chart from:
+
+1. Merge the change. Use a merge commit, so that the commit stays in `main`.
+2. Put that commit in `chart-versions` for dev, in a second pull request. Run `up.sh` for dev, and release `sample-app`.
+3. Do the same for staging, and then for prod.
+
+The record is a contract with `delivery`, which writes it. The chart refuses a field or a version that it does not know. So a new version of the record goes to the chart first, in every environment, and to `delivery` after that. The tests of `delivery` give its records to the chart on `main` here.
 
 The policy trusts images by the name and branch of `release.yml` in `delivery`. Renaming that file stops every release.

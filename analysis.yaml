@@ -1,5 +1,5 @@
-# Runs an app's tests against a new version, before users reach it. An app's file in the GitOps repo
-# can name this template and give it arguments, but Argo CD refuses a template from there.
+# Runs an app's tests against a new version, before users reach it. The chart names this template and
+# gives it arguments.
 apiVersion: argoproj.io/v1alpha1
 kind: ClusterAnalysisTemplate
 metadata: { name: post-deploy }

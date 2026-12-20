@@ -1,4 +1,5 @@
-# Checks in a temporary cluster which of the proof of concept's real images are admitted to prod, and that Argo CD runs what the GitOps repo says.
+# Checks in temporary clusters which of the proof of concept's real images and settings are admitted to prod, that Argo CD
+# runs what the GitOps repo says, and that a bad release does not reach users.
 name: cluster
 on:
   workflow_dispatch:
@@ -8,8 +9,12 @@ on:
 
 permissions: { contents: read }
 
+env:
+  # A change is tested with its own chart. Every night, the chart is the one that prod uses.
+  CHART_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'push' && github.sha || '' }}
+
 jobs:
-  admission:
+  policy:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,3 +29,34 @@ jobs:
           kubectl wait -n argocd --for=jsonpath='{.status.operationState.phase}'=Succeeded application/sample-app --timeout=300s
           kubectl wait -n argocd --for=jsonpath='{.status.health.status}'=Healthy application/sample-app --timeout=60s
           kubectl wait -n argocd --for=jsonpath='{.status.sync.status}'=Synced application/sample-app --timeout=60s
+
+  releases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: kind create cluster --wait 120s
+      - run: ./setup.sh prod
+      - run: ./argocd.sh prod
+      - run: ./test-releases.sh
+
+  difference: # for the reviewer, because the GitOps repo shows only the records
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: before, persist-credentials: false }
+      - run: ./diff.sh before/chart chart | tee -a "$GITHUB_STEP_SUMMARY"
+
+  admission: # the one check that the rule for main requires
+    needs: [policy, releases]
+    if: always() # GitHub counts a skipped job as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { RESULTS: "${{ join(needs.*.result, ' ') }}" }
+        run: '[ "$RESULTS" = "success success" ]'
