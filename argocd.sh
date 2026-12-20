@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: argocd.sh ENVIRONMENT - makes the current cluster run what the GitOps repo says. Needs setup.sh first
+# usage: argocd.sh ENVIRONMENT - makes the current cluster run what the GitOps repo says. Needs setup.sh and mesh.sh first
 #
 # CHART_REVISION is the commit of this repo to take the chart from. The default is in chart-versions.
 # REPORTER_KEY is the file with the private key of the GitHub App poc-myci-reporter. Without it, the cluster reports nothing.
@@ -18,6 +18,6 @@ fi
 helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.20.12 \
   --wait --timeout 10m --create-namespace --namespace argocd --values argocd-values.yaml
 helm upgrade --install argo-rollouts oci://ghcr.io/argoproj/argo-helm/argo-rollouts --version 2.44.1 \
-  --wait --timeout 10m --create-namespace --namespace argo-rollouts --set controller.replicas=1
+  --wait --timeout 10m --create-namespace --namespace argo-rollouts --values argo-rollouts-values.yaml
 kubectl apply -f analysis.yaml
 sed "s/@ENVIRONMENT@/$environment/g; s/@CHART@/$chart/g" argocd-apps.yaml | kubectl apply -f -

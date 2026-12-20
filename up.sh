@@ -21,5 +21,6 @@ mkdir -p "$(dirname "$KUBECONFIG")"
 kubectl wait --for=condition=Ready node --all --timeout=120s
 
 ./setup.sh "$1" # first, so that nothing is deployed before the image policy exists
+./mesh.sh "$1"
 ./argocd.sh "$1"
 echo "up: export KUBECONFIG=$KUBECONFIG"

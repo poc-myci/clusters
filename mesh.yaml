@@ -1,0 +1,16 @@
+# The proxy that reads the HTTP traffic of all apps. It is not in the namespace of an app, because own-image in policy.yaml
+# allows only the image of the app there.
+apiVersion: v1
+kind: Namespace
+metadata: { name: waypoint }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: waypoint, namespace: waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+    - name: mesh
+      port: 15008
+      protocol: HBONE
+      allowedRoutes: { namespaces: { from: Selector, selector: { matchExpressions: [{ key: delivery/app, operator: Exists }] } } }

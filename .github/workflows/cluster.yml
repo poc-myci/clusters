@@ -22,6 +22,7 @@ jobs:
         with: { persist-credentials: false }
       - run: kind create cluster --wait 120s
       - run: ./setup.sh prod
+      - run: ./mesh.sh prod
       - run: ./argocd.sh prod
       - name: Wait until Argo CD has read the apps from the registry
         run: kubectl wait -n argocd --for=jsonpath='{.status.operationState.phase}'=Succeeded application/cluster-apps --timeout=300s
@@ -40,6 +41,7 @@ jobs:
         with: { persist-credentials: false }
       - run: kind create cluster --wait 120s
       - run: ./setup.sh prod
+      - run: ./mesh.sh prod
       - run: ./argocd.sh prod
       - run: ./test-releases.sh
 
