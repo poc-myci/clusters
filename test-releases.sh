@@ -67,6 +67,7 @@ failing() {
   release "the first version" Succeeded 1 < <(record 1 true "$good")
   release "tests that fail" Failed 1 < <(record 2 false "sleep 3; false")
   release "back to the good version" Succeeded 1 < <(record 1 true "$good")
+  release "tests that fail, with more replicas" Failed 1 < <(record 3 false "sleep 3; false" | sed 's/^version: 1/version: 2/'; settings)
 }
 slow() {
   release "the first version" Succeeded 1 < <(record 1 true)
@@ -90,4 +91,4 @@ for app in updates failing slow unready first empty; do
 done
 wait
 cat "$logs"/{updates,failing,slow,unready,first,empty}
-[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 13 ] && [ ! -e "$logs/failed" ]
+[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 14 ] && [ ! -e "$logs/failed" ]
