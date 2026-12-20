@@ -21,7 +21,7 @@ spec:
             type: cue
             data: |
               predicateType: "https://slsa.dev/provenance/v1"
-              predicate: buildDefinition: externalParameters: workflow: ref: "refs/heads/main"
+              predicate: buildDefinition: externalParameters: workflow: ref: =~"^refs/heads/(main|release/.+)$" // both are protected in every app
 ---
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
