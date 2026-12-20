@@ -4,7 +4,7 @@ What a cluster of the [delivery platform](https://github.com/poc-myci/delivery) 
 
 | Path | Purpose |
 | --- | --- |
-| `policy.yaml` | Which images an environment admits, and which settings a pod may have |
+| `policy.yaml` | Which images an environment admits, and which settings a pod may have. See [below](#what-a-signature-covers) |
 | `chart/` | Turns a release record from [`gitops`](https://github.com/poc-myci/gitops) into what the cluster runs. `values.schema.json` is the format of the record |
 | `chart-versions` | Which version of the chart each environment uses |
 | `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The chart names it |
@@ -33,6 +33,16 @@ kubectl port-forward -n sample-app-dev service/sample-app 8080
 ```
 
 Argo CD looks for changes in `gitops` about every 30 seconds. It reports each result as a commit status there, and a release waits for that. So the cluster of an environment has to run while an app is released to it.
+
+## Which branches
+
+Prod admits only images from a push to `main` or to a `release/` branch. GitHub itself signs the branch and the event in the provenance of the image, so the cluster does not have to trust `delivery` for it. Dev and staging admit images from every branch.
+
+## What a signature covers
+
+`delivery` signs each promotion, with the image, the app's environment variables and the command of its tests. The cluster compares a pod with that signature, so the GitOps repo cannot change them either. The number of replicas and the resources are signed too, but not compared, because they cannot run code.
+
+The image policy can see a pod or the content of a signature, but not both. So the pod carries the signed promotion in the annotation `delivery/promotion`. The policy compares its SHA-256 with the digest of the promotion that the controller verified, and then trusts what it says.
 
 ## Change a cluster
 

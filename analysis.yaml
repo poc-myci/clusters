@@ -4,7 +4,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: ClusterAnalysisTemplate
 metadata: { name: post-deploy }
 spec:
-  args: [{ name: image }, { name: script }, { name: url }, { name: seconds }]
+  args: [{ name: image }, { name: script }, { name: url }, { name: seconds }, { name: promotion, value: "" }] # older releases have no promotion
   metrics:
     - name: tests
       provider:
@@ -12,7 +12,9 @@ spec:
           spec:
             backoffLimit: 0
             template:
-              metadata: { labels: { delivery/post-deploy: "true" } }
+              metadata:
+                labels: { delivery/post-deploy: "true" }
+                annotations: { delivery/promotion: "{{args.promotion}}" } # policy.yaml compares the command with it
               spec:
                 automountServiceAccountToken: false
                 restartPolicy: Never
@@ -20,7 +22,7 @@ spec:
                 containers:
                   - name: app
                     image: "{{args.image}}"
-                    # The first shell stays process 1, which "timeout" could not stop.
+                    # The first shell stays process 1, which "timeout" could not stop. policy.yaml knows this command.
                     command: [sh, -c, 'timeout "$1" sh -c "$2"; exit $?', sh, "{{args.seconds}}", "{{args.script}}"]
                     env: [{ name: APP_URL, value: "{{args.url}}" }]
                     securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }

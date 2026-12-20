@@ -26,8 +26,15 @@ metadata:
   annotations:
     delivery/commit: {{ quote .commit }}
     delivery/run: {{ quote .run }}
+    {{- if .branch }}
+    delivery/branch: {{ toJson .branch }}
+    delivery/started-by: {{ toJson .startedBy }}
+    {{- end }}
     argocd.argoproj.io/sync-wave: "1"
 spec:
+  {{- with .replicas }}
+  replicas: {{ . }}
+  {{- end }}
   progressDeadlineSeconds: 300 # then the deploy has failed
   selector: { matchLabels: {{ $labels }} }
   strategy:
@@ -43,18 +50,34 @@ spec:
           - { name: script, value: {{ toJson .run }} }
           - { name: url, value: "http://{{ $preview }}:{{ $.Values.port }}" }
           - { name: seconds, value: "{{ mul .timeoutMinutes 60 }}" }
+          {{- with $.Values.promotion }}
+          - { name: promotion, value: {{ toJson . }} }
+          {{- end }}
       {{- end }}
   template:
     metadata:
       labels: {{ $labels }}
       # The commit gives each release new pods. Without them, a release with the same image would not be tested.
-      annotations: { delivery/commit: {{ quote .commit }} }
+      annotations:
+        delivery/commit: {{ quote .commit }}
+        {{- with .promotion }}
+        delivery/promotion: {{ toJson . }} # policy.yaml compares the pod with it
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       containers:
         - name: app
           image: {{ quote .image }}
           {{- include "security" . | nindent 10 }}
+          {{- with .env }}
+          env:
+            {{- range $name, $value := . }}
+            - { name: {{ $name }}, value: {{ toJson $value }} }
+            {{- end }}
+          {{- end }}
+          {{- with .resources }}
+          resources: { requests: {{ toJson . }}, limits: { memory: {{ .memory }} } }
+          {{- end }}
           # Without it, Argo CD would call an app healthy that runs but does not answer.
           readinessProbe: { httpGet: { port: {{ .port }}, path: {{ quote .path }} } }
 ---
@@ -83,7 +106,11 @@ metadata:
 spec:
   backoffLimit: 0
   template:
-    metadata: { labels: { delivery/post-deploy: {{ quote .app }} } } # its own label, so that the Service sends it no traffic
+    metadata:
+      labels: { delivery/post-deploy: {{ quote .app }} } # its own label, so that the Service sends it no traffic
+      {{- with .promotion }}
+      annotations: { delivery/promotion: {{ toJson . }} }
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       restartPolicy: Never
