@@ -120,18 +120,6 @@ spec:
         not containers[0].args
         {name | [name, _] := variables[_]} == {"APP_URL"}
       }
-
-      # Releases from before the settings were signed. To be removed once no environment runs one.
-      isCompliant {
-        envelope == ""
-        not testing
-        count(variables) == 0
-      }
-      isCompliant {
-        envelope == ""
-        testing
-        {name | [name, _] := variables[_]} == {"APP_URL"}
-      }
 ---
 # A valid image of one app must not run as another. Kubernetes checks this itself.
 apiVersion: admissionregistration.k8s.io/v1
