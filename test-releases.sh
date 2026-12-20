@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Releases small apps in the current cluster, after "setup.sh prod" and "argocd.sh prod". Good releases have to reach
+# users, and bad ones must not. The chart comes from this folder, and the image is the one that sample-app has in prod.
+set -euo pipefail
+cd "$(dirname "$0")"
+logs=$(mktemp -d)
+image=$(curl -sSf https://raw.githubusercontent.com/poc-myci/gitops/main/releases/prod/sample-app.yaml | sed -n 's/^image: //p')
+
+# A Git server for the chart and for a GitOps repo per app, so that the apps cannot disturb each other.
+server=$(kubectl get deployment -n argocd argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].image}') # it has Git
+kubectl create deployment git --image="$server" -- bash -c 'mkdir -p /tmp/r && exec git daemon --reuseaddr --export-all --base-path=/tmp/r /tmp/r'
+kubectl expose deployment git --port=9418
+kubectl rollout status deployment/git --timeout=120s
+push() { # push REPO - commits a tar of files from stdin, and prints the commit
+  kubectl exec -i deployment/git -- bash -c 'set -e; export HOME=/tmp; mkdir -p "/tmp/r/$0"; cd "/tmp/r/$0"; [ -d .git ] || git init -q -b main
+    tar x; git add -A; git -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m test; git rev-parse HEAD' "$1"
+}
+chart=$(tar c chart | push clusters.git)
+
+record() { # record NUMBER FIRST [TESTS] [PATH] - a release of $app, whose commit is the number 40 times
+  printf 'version: 1\napp: %s\nenvironment: prod\nimage: %s\ncommit: "%s"\nrun: https://github.com/poc-myci/test\nport: 8080\npath: %s\nfirst: %s\n' \
+    "$app" "$image" "$(printf "%.0s$1" {1..40})" "${4:-/health}" "$2"
+  [ -z "${3:-}" ] || jq -nr --arg run "$3" '"postDeploy: " + ({run: $run, timeoutMinutes: 1} | tojson)'
+}
+write() { # write - puts the record from stdin in the app's GitOps repo
+  local folder; folder=$(mktemp -d)
+  mkdir -p "$folder/releases/prod"; cat > "$folder/releases/prod/$app.yaml"
+  tar c -C "$folder" releases | push "$app.git"
+  kubectl annotate application "$app" -n argocd argocd.argoproj.io/refresh=normal --overwrite >/dev/null 2>&1 || true
+}
+create() { # tells Argo CD about the app, as argocd.sh does
+  kubectl create namespace "$app-prod"
+  kubectl label namespace "$app-prod" delivery/app=sample-app policy.sigstore.dev/include=true pod-security.kubernetes.io/enforce=baseline
+  sed "s/@APP@/$app/g; s/@ENVIRONMENT@/prod/g; s/@CHART@/$chart/g; s|https://github.com/poc-myci/gitops.git|git://git.default.svc/$app.git|g; s|https://github.com/poc-myci/|git://git.default.svc/|g" argocd-app.yaml | kubectl apply -f -
+}
+users() { # the number of the release that users reach
+  local hash; hash=$(kubectl get service "$app" -n "$app-prod" -o json | jq -r '.spec.selector["rollouts-pod-template-hash"]')
+  kubectl get pods -n "$app-prod" -l "rollouts-pod-template-hash=$hash" -o json | jq -r '[.items[].metadata.annotations["delivery/commit"][0:1]] | unique | join(",")'
+}
+release() { # release WHAT RESULT USERS - the record comes from stdin
+  local commit phase
+  commit=$(write)
+  phase=$(timeout 480 bash -c 'until kubectl get application "$0" -n argocd -o json | jq -er --arg commit "$1" "select(.status.operationState.syncResult.revisions[1] == \$commit) | .status.operationState.phase | select(IN(\"Succeeded\", \"Failed\", \"Error\"))"; do sleep 2; done' "$app" "$commit") || phase="no result"
+  check "$1" "$2, users on $3" "$phase, users on $(users)"
+}
+check() { if [ "$2" = "$3" ]; then echo "ok    $app: $1: $3"; else echo "FAIL  $app: $1: $3, expected $2"; touch "$logs/failed"; fi; }
+
+good='x="a b"; test "$x" = '"'a b'"' || exit 1
+wget -qO- "$APP_URL/?name={{args.url}}" | grep Hello'
+
+updates() {
+  release "the first version" Succeeded 1 < <(record 1 true "$good")
+  release "a new version" Succeeded 2 < <(record 2 false "$good")
+  release "a version without tests" Succeeded 3 < <(record 3 false)
+  write < <(record 4 false; echo "command: [sh]") >/dev/null
+  timeout 120 bash -c 'until kubectl get application "$0" -n argocd -o json | jq -e ".status.conditions[]? | select(.type == \"ComparisonError\" and (.message | contains(\"additional properties\")))" >/dev/null; do sleep 2; done' "$app" && result=refused || result="not refused"
+  check "a record with an unknown field" "refused, users on 3" "$result, users on $(users)"
+}
+failing() {
+  release "the first version" Succeeded 1 < <(record 1 true "$good")
+  release "tests that fail" Failed 1 < <(record 2 false "sleep 3; false")
+  release "back to the good version" Succeeded 1 < <(record 1 true "$good")
+}
+slow() {
+  release "the first version" Succeeded 1 < <(record 1 true)
+  release "tests that take too long" Failed 1 < <(record 2 false "sleep 90")
+}
+unready() {
+  release "the first version" Succeeded 1 < <(record 1 true)
+  release "a version that never gets ready" Failed 1 < <(record 2 false "" /nope)
+}
+first() { release "a first version with tests that fail" Failed 1 < <(record 1 true "false"); }
+empty() {
+  kubectl wait -n argocd --for=jsonpath='{.status.sync.status}'=Synced "application/$app" --timeout=120s >/dev/null && result=synced || result="not synced"
+  check "an app without a release" "synced, 0 objects" "$result, $(kubectl get application "$app" -n argocd -o json | jq '.status.resources // [] | length') objects"
+}
+
+for app in updates failing slow unready first empty; do
+  tar c -T /dev/null | push "$app.git" >/dev/null
+  create >/dev/null
+  # "|| touch" because a case that stops early has to fail too.
+  ("$app" || touch "$logs/failed") > "$logs/$app" 2>&1 &
+done
+wait
+cat "$logs"/{updates,failing,slow,unready,first,empty}
+[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 13 ] && [ ! -e "$logs/failed" ]

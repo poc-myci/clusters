@@ -1,0 +1,103 @@
+{{- with .Values }}
+{{- if .version }}
+{{- $namespace := $.Release.Namespace }}
+{{- if or (ne .app $.Release.Name) (ne (printf "%s-%s" .app .environment) $namespace) }}
+{{- fail (printf "this record is for %s in %s, and not for %s" .app .environment $namespace) }}
+{{- end }}
+{{- $labels := printf "{ app: %s }" (quote .app) }}
+{{- $preview := printf "%s-preview" .app }}
+# Users reach the first Service. The second one is for the tests of a new version.
+{{- range list .app $preview }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ quote . }}, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  selector: {{ $labels }}
+  ports: [{ port: {{ $.Values.port }} }]
+{{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ quote .app }}
+  namespace: {{ $namespace }}
+  labels: {{ $labels }}
+  annotations:
+    delivery/commit: {{ quote .commit }}
+    delivery/run: {{ quote .run }}
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  progressDeadlineSeconds: 300 # then the deploy has failed
+  selector: { matchLabels: {{ $labels }} }
+  strategy:
+    blueGreen:
+      activeService: {{ quote .app }}
+      previewService: {{ $preview }}
+      {{- with .postDeploy }}
+      # Users reach the new version only after this.
+      prePromotionAnalysis:
+        templates: [{ templateName: post-deploy, clusterScope: true }] # analysis.yaml
+        args:
+          - { name: image, value: {{ quote $.Values.image }} }
+          - { name: script, value: {{ toJson .run }} }
+          - { name: url, value: "http://{{ $preview }}:{{ $.Values.port }}" }
+          - { name: seconds, value: "{{ mul .timeoutMinutes 60 }}" }
+      {{- end }}
+  template:
+    metadata:
+      labels: {{ $labels }}
+      # The commit gives each release new pods. Without them, a release with the same image would not be tested.
+      annotations: { delivery/commit: {{ quote .commit }} }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: {{ quote .image }}
+          {{- include "security" . | nindent 10 }}
+          # Without it, Argo CD would call an app healthy that runs but does not answer.
+          readinessProbe: { httpGet: { port: {{ .port }}, path: {{ quote .path }} } }
+---
+# Argo CD waits for the health of a wave only when another one follows. Without this last object,
+# it would report a success before the new version was tested.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .app }}-released
+  namespace: {{ $namespace }}
+  labels: {{ $labels }}
+  annotations: { argocd.argoproj.io/sync-wave: "2" }
+data: { commit: {{ quote .commit }} }
+{{- if and .first .postDeploy }}
+---
+# Argo Rollouts does not test the first version, which has nothing to replace. So Argo CD runs the
+# tests once the app is healthy, and the deploy fails when they fail.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .app }}-post-deploy
+  namespace: {{ $namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    metadata: { labels: { delivery/post-deploy: {{ quote .app }} } } # its own label, so that the Service sends it no traffic
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      activeDeadlineSeconds: {{ mul .postDeploy.timeoutMinutes 60 }}
+      containers:
+        - name: app
+          image: {{ quote .image }}
+          {{- include "security" . | nindent 10 }}
+          command: [sh, -c, {{ toJson .postDeploy.run }}]
+          env: [{ name: APP_URL, value: "http://{{ .app }}:{{ .port }}" }]
+{{- end }}
+{{- end }}
+{{- end }}
+{{- define "security" -}}
+# Kubernetes then refuses an image that runs as root, or that names its user instead of numbering it.
+securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+{{- end }}

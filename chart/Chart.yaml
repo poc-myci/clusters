@@ -1,0 +1,4 @@
+# Turns a release record from the GitOps repo into what a cluster runs. delivery writes the record.
+apiVersion: v2
+name: app
+version: 0.0.0 # not used: chart-versions names a commit of this repo

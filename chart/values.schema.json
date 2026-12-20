@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A release record. delivery writes it, and a new field or meaning needs a new version",
+  "$comment": "Without any values, the app has no release in this environment yet.",
+  "type": "object",
+  "if": { "minProperties": 1 },
+  "then": {
+    "additionalProperties": false,
+    "required": ["version", "app", "environment", "image", "commit", "run", "port", "path", "first"],
+    "properties": {
+      "version": { "const": 1 },
+      "app": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
+      "environment": { "enum": ["dev", "staging", "prod"] },
+      "image": { "type": "string", "pattern": "^ghcr\\.io/poc-myci/[a-z0-9._-]+@sha256:[0-9a-f]{64}$" },
+      "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+      "run": { "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9._/-]+$" },
+      "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+      "path": { "type": "string", "pattern": "^/[A-Za-z0-9_./-]*$" },
+      "first": { "type": "boolean" },
+      "postDeploy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run", "timeoutMinutes"],
+        "properties": {
+          "run": { "type": "string", "minLength": 1, "maxLength": 10000 },
+          "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 30 }
+        }
+      }
+    }
+  }
+}

@@ -2,11 +2,11 @@
 # Checks what the current cluster admits, after "setup.sh prod sample-app hostile-app" and "argocd.sh prod". It uses the
 # real images of the proof of concept, and what the GitOps repo says about them.
 set -uo pipefail
+cd "$(dirname "$0")"
 failed=0
 
-gitops() { curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/environments/$1/$2.yaml"; }
-pod() { # ENVIRONMENT APP - the pod of the app that the GitOps repo describes
-  gitops "$1" "$2" | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout")
+pod() { # ENVIRONMENT APP - the pod that the chart makes of the release in the GitOps repo
+  curl -sSf "https://raw.githubusercontent.com/poc-myci/gitops/main/releases/$1/$2.yaml" | helm template "$2" chart --namespace "$2-$1" --values - | kubectl create --dry-run=client -o json -f - | jq -ce '(.items[]? // .) | select(.kind == "Rollout")
     | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .spec.template.metadata.labels}, spec: .spec.template.spec}'
 }
 image() { pod "$1" "$2" | jq -r '.spec.containers[0].image'; }
@@ -26,7 +26,7 @@ expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MU
 }
 
 app=$(pod prod sample-app)
-tests=$(kubectl create --dry-run=client -o json -f "$(dirname "$0")/analysis.yaml" | jq -c --arg image "$(image prod sample-app)" '.spec.metrics[0].provider.job.spec.template
+tests=$(kubectl create --dry-run=client -o json -f analysis.yaml | jq -c --arg image "$(image prod sample-app)" '.spec.metrics[0].provider.job.spec.template
   | {apiVersion: "v1", kind: "Pod", metadata: {name: "admission-test", labels: .metadata.labels}, spec: .spec} | .spec.containers[0].image = $image')
 with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }
 expect admitted "the app that was promoted to prod" sample-app-prod "$app"

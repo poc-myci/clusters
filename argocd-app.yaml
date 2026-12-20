@@ -1,10 +1,10 @@
 # One app in one environment. argocd.sh fills in which.
-# The project is what keeps the app's file in its place: one namespace, and only kinds that the platform writes.
+# The project is what keeps the app in its place: one namespace, and only kinds that the chart writes.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata: { name: "@APP@", namespace: argocd }
 spec:
-  sourceRepos: [https://github.com/poc-myci/gitops.git]
+  sourceRepos: [https://github.com/poc-myci/clusters.git, https://github.com/poc-myci/gitops.git]
   destinations: [{ server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }]
   clusterResourceWhitelist: []
   namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }]
@@ -17,11 +17,15 @@ metadata:
   annotations: { notifications.argoproj.io/subscribe.on-result.github: "" }
 spec:
   project: "@APP@"
-  source:
-    repoURL: https://github.com/poc-myci/gitops.git
-    targetRevision: main
-    path: environments/@ENVIRONMENT@
-    directory: { include: "@APP@.yaml" }
+  sources:
+    - repoURL: https://github.com/poc-myci/clusters.git
+      targetRevision: "@CHART@"
+      path: chart
+      helm:
+        valueFiles: [$gitops/releases/@ENVIRONMENT@/@APP@.yaml]
+        ignoreMissingValueFiles: true # an app without a release here yet
+    # The second one, because argocd-values.yaml reports the revision with this number.
+    - { repoURL: https://github.com/poc-myci/gitops.git, targetRevision: main, ref: gitops }
   destination: { server: https://kubernetes.default.svc, namespace: "@APP@-@ENVIRONMENT@" }
   syncPolicy:
     automated: { prune: true, selfHeal: true }
