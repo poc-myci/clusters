@@ -38,13 +38,14 @@ write() { # write - puts the record from stdin in the app's GitOps repo
 }
 # A pod of the mesh that keeps calling an app, as a user would. "seen" counts its answers since the last "forget".
 call() {
-  kubectl create namespace "$app-client" --dry-run=client -o yaml | kubectl label --local -f - istio.io/dataplane-mode=ambient -o yaml | kubectl apply -f -
-  kubectl run client -n "$app-client" --image=curlimages/curl:8.11.1 --command -- \
+  kubectl create namespace client-prod --dry-run=client -o yaml | kubectl label --local -f - istio.io/dataplane-mode=ambient -o yaml | kubectl apply -f -
+  kubectl create serviceaccount client -n client-prod
+  kubectl run client -n client-prod --image=curlimages/curl:8.11.1 --overrides='{"spec":{"serviceAccountName":"client"}}' --command -- \
     sh -c "while :; do curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://$app.$app-prod:8080/ >> /tmp/seen; sleep 0.1; done"
-  kubectl wait -n "$app-client" --for=condition=Ready pod/client --timeout=120s
+  kubectl wait -n client-prod --for=condition=Ready pod/client --timeout=120s
 }
-forget() { kubectl exec -n "$app-client" client -- sh -c ': > /tmp/seen'; }
-seen() { kubectl exec -n "$app-client" client -- sh -c "grep -c $* /tmp/seen || true"; } # seen CODE, or seen -v CODE for all others
+forget() { kubectl exec -n client-prod client -- sh -c ': > /tmp/seen'; }
+seen() { kubectl exec -n client-prod client -- sh -c "grep -c $* /tmp/seen || true"; } # seen CODE, or seen -v CODE for all others
 create() { # tells Argo CD about the app, as cluster-apps/ does. It runs the image of sample-app
   helm template apps cluster-apps --set "environment=prod,apps[0].app=$app,apps[0].environments={prod},clusters=git://git.default.svc/clusters.git,gitops=git://git.default.svc/$app.git" \
     --set-string "revision=$chart" | sed 's|^\( *delivery/app:\).*|\1 sample-app|' | kubectl apply -f -
@@ -92,20 +93,21 @@ errors() {
   settings | sed '/^env:/d'
   jq -nr --arg code "$(jq -rn --arg code "$code" '$code | @uri')" '"env: " + ({NODE_OPTIONS: "--import=data:text/javascript,\($code)"} | tojson)'
 }
+open() { record "$1" "$2" "$good_tests" | sed 's/^version: 1/version: 3/'; access client; } # a good release that the client may call
 canary() {
   local bad good runs
-  release "the first version" Succeeded 1 < <(record 1 true "$good_tests")
+  release "the first version" Succeeded 1 < <(open 1 true)
   call >/dev/null
   forget
-  release "a new version, while users are there" Succeeded 2 < <(record 2 false "$good_tests")
+  release "a new version, while users are there" Succeeded 2 < <(open 2 false)
   check "what these users saw" "only good answers" "$([ "$(seen 200)" -gt 50 ] && [ "$(seen -v 200)" = 0 ] && echo "only good answers" || sort_seen)"
   forget
-  release "a version that fails only for users" Failed 2 < <(record 3 false "$good_tests" | sed 's/^version: 1/version: 2/'; errors)
+  release "a version that fails only for users" Failed 2 < <(record 3 false "$good_tests" | sed 's/^version: 1/version: 3/'; errors; echo "access: { public: false, callers: [client] }")
   bad=$(seen 500) good=$(seen 200)
   check "how many users saw it" "a few" "$([ "$bad" -gt 0 ] && [ "$good" -gt "$bad" ] && echo "a few" || echo "$bad of $((bad + good))")"
-  release "back to the good version" Succeeded 2 < <(record 2 false "$good_tests")
+  release "back to the good version" Succeeded 2 < <(open 2 false)
   runs=$(kubectl get analysisruns -n "$app-prod" --no-headers | wc -l)
-  release "a rollback to the version before" Succeeded 1 < <(record 1 true "$good_tests")
+  release "a rollback to the version before" Succeeded 1 < <(open 1 true)
   check "a rollback waits for nothing" "0 more analysis runs" "$(($(kubectl get analysisruns -n "$app-prod" --no-headers | wc -l) - runs)) more analysis runs"
 }
 # Who may call an app
@@ -128,10 +130,11 @@ callers() {
   check "who reaches a new version directly" "friend 403, stranger 403" "friend $(asks friend "http://$app-preview.$app-prod:8080/"), stranger $(asks stranger "http://$app-preview.$app-prod:8080/")"
   pod=$(kubectl get pods -n "$app-prod" -l "app=$app" -o jsonpath='{.items[0].status.podIP}')
   check "who reaches its pod directly" "friend 000, stranger 000" "friend $(asks friend "http://$pod:8080/"), stranger $(asks stranger "http://$pod:8080/")"
+  check "who reaches an app without a list" "friend 403" "friend $(until kubectl get service updates -n updates-prod >/dev/null 2>&1; do sleep 1; done; asks friend http://updates.updates-prod:8080/)"
   release "a new version, for somebody else" Succeeded 2 < <(record 2 false "$good_tests" | sed 's/^version: 1/version: 3/'; access stranger)
   check "who reaches that one" "friend 403, stranger 200" "friend $(asks friend "http://$app.$app-prod:8080/"), stranger $(asks stranger "http://$app.$app-prod:8080/")"
 }
-sort_seen() { kubectl exec -n "$app-client" client -- sh -c 'sort /tmp/seen | uniq -c' | paste -sd' '; }
+sort_seen() { kubectl exec -n client-prod client -- sh -c 'sort /tmp/seen | uniq -c' | paste -sd' '; }
 first() { release "a first version with tests that fail" Failed 1 < <(record 1 true "false"); }
 empty() {
   kubectl wait -n argocd --for=jsonpath='{.status.sync.status}'=Synced "application/$app" --timeout=120s >/dev/null && result=synced || result="not synced"
@@ -147,4 +150,4 @@ for app in updates failing slow unready canary callers first empty; do
 done
 wait
 cat "$logs"/{updates,failing,slow,unready,canary,callers,first,empty}
-[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 28 ] && [ ! -e "$logs/failed" ]
+[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 29 ] && [ ! -e "$logs/failed" ]

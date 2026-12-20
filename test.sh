@@ -72,6 +72,9 @@ refuse "other tests than the signed ones" "$tests" '.spec.containers[0].command[
 refuse "tests without their promotion" "$tests" 'del(.metadata.annotations)' "failed policy: settings"
 if jq -e '.spec.containers[0].env' >/dev/null <<<"$app"; then refuse "an app without its settings" "$app" 'del(.spec.containers[0].env)' "failed policy: settings"; fi
 refuse "an app without its promotion" "$app" 'del(.metadata.annotations["delivery/promotion"], .spec.containers[0].env)' "failed policy: settings"
+refuse "the account of the tests, for the app" "$app" '.spec.serviceAccountName = "sample-app-tests"' "account of its app"
+refuse "the account of the app, for the tests" "$tests" '.spec.serviceAccountName = "sample-app"' "account of its app"
+refuse "no account" "$app" 'del(.spec.serviceAccountName)' "account of its app"
 refuse "variables from a secret" "$app" '.spec.containers[0].envFrom = [{secretRef: {name: "a"}}]' "environment variables"
 refuse "another working directory" "$app" '.spec.containers[0].workingDir = "/tmp"' "working directory"
 refuse "a mounted secret" "$app" '.spec.volumes = [{name: "a", secret: {secretName: "a"}}] | .spec.containers[0].volumeMounts = [{name: "a", mountPath: "/a"}]' "volumes are not allowed"

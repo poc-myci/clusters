@@ -51,7 +51,7 @@ The image policy can see a pod or the content of a signature, but not both. So t
 
 ## Who may call an app
 
-An app names its callers in `delivery.yaml`, and `delivery` signs them with the release. Pods take only encrypted traffic that comes through the waypoint, which knows the caller by the account of its pod. An app from before version 3 of the record is still open to everything in the mesh.
+An app names its callers in `delivery.yaml`, and `delivery` signs them with the release. Pods take only encrypted traffic that comes through the waypoint, which knows the caller by the account of its pod. An app without a list is closed.
 
 The GitOps repo cannot change the list. The image policy can read a signature only together with an image, so the chart also writes a ReplicaSet `callers` that never has a pod. The policy `settings` compares its list with the signature, and `signed-callers` compares the list for Istio with that ReplicaSet.
 

@@ -59,7 +59,7 @@
       "required": ["promotion", "replicas", "branch", "startedBy"],
       "if": { "properties": { "version": { "const": 3 } } },
       "then": { "required": ["access"] },
-      "else": { "$comment": "An app from before version 3 is open to every caller in the cluster", "properties": { "access": false } }
+      "else": { "$comment": "An app from before version 3 has no callers, so nobody reaches it", "properties": { "access": false } }
     },
     "else": { "$comment": "Version 1 knew no settings", "properties": { "access": false, "promotion": false, "replicas": false, "resources": false, "env": false, "branch": false, "startedBy": false } }
   }

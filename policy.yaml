@@ -157,6 +157,8 @@ spec:
         has(object.metadata.labels) && 'delivery/post-deploy' in object.metadata.labels
         && object.spec.restartPolicy == 'Never'
         && has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 1800
+    - name: app # a namespace is named after its app and the environment
+      expression: "namespaceObject.metadata.name.substring(0, size(namespaceObject.metadata.name) - size('-@ENVIRONMENT@'))"
     - name: prefix
       expression: "'ghcr.io/poc-myci/' + namespaceObject.metadata.labels['delivery/app'] + '@sha256:'"
   validations:
@@ -173,6 +175,9 @@ spec:
     # The policy "settings" compares the values of variables with what was signed.
     - expression: "variables.containers.all(c, !has(c.envFrom) && !has(c.workingDir) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))"
       message: environment variables have a plain value, and the image sets its own working directory
+    # The account is how others in the mesh know who calls. The tests of an app are not the app.
+    - expression: "has(object.spec.serviceAccountName) && object.spec.serviceAccountName == variables.app + (variables.testing ? '-tests' : '')"
+      message: a pod has the account of its app, and the tests have their own
     # Before the volumes, because a token arrives as one, and the first refusal is the one that people see.
     - expression: "has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken"
       message: a pod gets no service account token
