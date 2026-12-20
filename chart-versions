@@ -2,4 +2,4 @@
 # then to staging and prod, with a release of sample-app in between. argocd.sh reads this file.
 dev bb3d8226a6b4bb7b34e2fce042f8cdb54d8b99b9
 staging bb3d8226a6b4bb7b34e2fce042f8cdb54d8b99b9
-prod 77c588e565e6f877699d24efd206e34b08a928df
+prod bb3d8226a6b4bb7b34e2fce042f8cdb54d8b99b9
