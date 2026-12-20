@@ -36,6 +36,15 @@ write() { # write - puts the record from stdin in the app's GitOps repo
   tar c -C "$folder" releases | push "$app.git"
   kubectl annotate application "$app" -n argocd argocd.argoproj.io/refresh=normal --overwrite >/dev/null 2>&1 || true
 }
+# A pod of the mesh that keeps calling an app, as a user would. "seen" counts its answers since the last "forget".
+call() {
+  kubectl create namespace "$app-client" --dry-run=client -o yaml | kubectl label --local -f - istio.io/dataplane-mode=ambient -o yaml | kubectl apply -f -
+  kubectl run client -n "$app-client" --image=curlimages/curl:8.11.1 --command -- \
+    sh -c "while :; do curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://$app.$app-prod:8080/ >> /tmp/seen; sleep 0.1; done"
+  kubectl wait -n "$app-client" --for=condition=Ready pod/client --timeout=120s
+}
+forget() { kubectl exec -n "$app-client" client -- sh -c ': > /tmp/seen'; }
+seen() { kubectl exec -n "$app-client" client -- sh -c "grep -c $* /tmp/seen || true"; } # seen CODE, or seen -v CODE for all others
 create() { # tells Argo CD about the app, as cluster-apps/ does. It runs the image of sample-app
   helm template apps cluster-apps --set "environment=prod,apps[0].app=$app,apps[0].environments={prod},clusters=git://git.default.svc/clusters.git,gitops=git://git.default.svc/$app.git" \
     --set-string "revision=$chart" | sed 's|^\( *delivery/app:\).*|\1 sample-app|' | kubectl apply -f -
@@ -77,18 +86,42 @@ unready() {
   release "the first version" Succeeded 1 < <(record 1 true)
   release "a version that never gets ready" Failed 1 < <(record 2 false "" /nope)
 }
+# These answer users with an error, but not the tests of the app, which ask for something else.
+errors() {
+  local code='import{Server}from"node:http";const e=Server.prototype.emit;Server.prototype.emit=function(n,q,s){if(n==="request"&&q.url==="/"){s.writeHead(500).end();return(true)}return(e.apply(this,arguments))}'
+  settings | sed '/^env:/d'
+  jq -nr --arg code "$(jq -rn --arg code "$code" '$code | @uri')" '"env: " + ({NODE_OPTIONS: "--import=data:text/javascript,\($code)"} | tojson)'
+}
+canary() {
+  local bad good runs
+  release "the first version" Succeeded 1 < <(record 1 true "$good_tests")
+  call >/dev/null
+  forget
+  release "a new version, while users are there" Succeeded 2 < <(record 2 false "$good_tests")
+  check "what these users saw" "only good answers" "$([ "$(seen 200)" -gt 50 ] && [ "$(seen -v 200)" = 0 ] && echo "only good answers" || sort_seen)"
+  forget
+  release "a version that fails only for users" Failed 2 < <(record 3 false "$good_tests" | sed 's/^version: 1/version: 2/'; errors)
+  bad=$(seen 500) good=$(seen 200)
+  check "how many users saw it" "a few" "$([ "$bad" -gt 0 ] && [ "$good" -gt "$bad" ] && echo "a few" || echo "$bad of $((bad + good))")"
+  release "back to the good version" Succeeded 2 < <(record 2 false "$good_tests")
+  runs=$(kubectl get analysisruns -n "$app-prod" --no-headers | wc -l)
+  release "a rollback to the version before" Succeeded 1 < <(record 1 true "$good_tests")
+  check "a rollback waits for nothing" "0 more analysis runs" "$(($(kubectl get analysisruns -n "$app-prod" --no-headers | wc -l) - runs)) more analysis runs"
+}
+sort_seen() { kubectl exec -n "$app-client" client -- sh -c 'sort /tmp/seen | uniq -c' | paste -sd' '; }
 first() { release "a first version with tests that fail" Failed 1 < <(record 1 true "false"); }
 empty() {
   kubectl wait -n argocd --for=jsonpath='{.status.sync.status}'=Synced "application/$app" --timeout=120s >/dev/null && result=synced || result="not synced"
   check "an app without a release" "synced, 0 objects" "$result, $(kubectl get application "$app" -n argocd -o json | jq '.status.resources // [] | length') objects"
 }
 
-for app in updates failing slow unready first empty; do
+good_tests=$good
+for app in updates failing slow unready canary first empty; do
   tar c -T /dev/null | push "$app.git" >/dev/null
   create >/dev/null
   # "|| touch" because a case that stops early has to fail too.
   ("$app" || touch "$logs/failed") > "$logs/$app" 2>&1 &
 done
 wait
-cat "$logs"/{updates,failing,slow,unready,first,empty}
-[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 14 ] && [ ! -e "$logs/failed" ]
+cat "$logs"/{updates,failing,slow,unready,canary,first,empty}
+[ "$(grep -h '^ok ' "$logs"/* | wc -l)" = 22 ] && [ ! -e "$logs/failed" ]

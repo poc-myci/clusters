@@ -1,10 +1,11 @@
-# Runs an app's tests against a new version, before users reach it. The chart names this template and
-# gives it arguments.
+# What a new version has to pass. The chart names these templates and gives them arguments.
+#
+# This one runs the app's own tests, before users reach the version.
 apiVersion: argoproj.io/v1alpha1
 kind: ClusterAnalysisTemplate
 metadata: { name: post-deploy }
 spec:
-  args: [{ name: image }, { name: script }, { name: url }, { name: seconds }, { name: promotion, value: "" }] # older releases have no promotion
+  args: [{ name: image }, { name: account, value: default }, { name: script }, { name: url }, { name: seconds }, { name: promotion, value: "" }] # older releases have no promotion
   metrics:
     - name: tests
       provider:
@@ -16,6 +17,7 @@ spec:
                 labels: { delivery/post-deploy: "true" }
                 annotations: { delivery/promotion: "{{args.promotion}}" } # policy.yaml compares the command with it
               spec:
+                serviceAccountName: "{{args.account}}"
                 automountServiceAccountToken: false
                 restartPolicy: Never
                 activeDeadlineSeconds: 1800 # an argument cannot set a number, so "timeout" applies the app's own limit
@@ -26,3 +28,33 @@ spec:
                     command: [sh, -c, 'timeout "$1" sh -c "$2"; exit $?', sh, "{{args.seconds}}", "{{args.script}}"]
                     env: [{ name: APP_URL, value: "{{args.url}}" }]
                     securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+---
+# Looks at the answers that users get, while a part of them has the new version. The Service has only that version.
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterAnalysisTemplate
+metadata: { name: users }
+spec:
+  args: [{ name: service }, { name: namespace }]
+  metrics:
+    # The share of requests that failed. The app's own tests do not count. An app that nobody uses passes, because it
+    # could never be released otherwise. Its own tests have passed by now.
+    - name: errors
+      interval: 10s
+      count: @CANARY_MEASUREMENTS@
+      failureLimit: 1
+      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] <= 0.05
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring:9090
+          query: |
+            sum(rate(istio_requests_total{reporter="waypoint", destination_service_name="{{args.service}}", destination_service_namespace="{{args.namespace}}", source_principal!~".*-tests", response_code=~"5.."}[30s]))
+            / sum(rate(istio_requests_total{reporter="waypoint", destination_service_name="{{args.service}}", destination_service_namespace="{{args.namespace}}", source_principal!~".*-tests"}[30s]))
+    # Only for people: how many requests this verdict rests on. Nothing means that the new version was not measured.
+    - name: requests
+      interval: 10s
+      count: @CANARY_MEASUREMENTS@
+      successCondition: "true"
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring:9090
+          query: sum(increase(istio_requests_total{reporter="waypoint", destination_service_name="{{args.service}}", destination_service_namespace="{{args.namespace}}", source_principal!~".*-tests"}[30s]))

@@ -26,8 +26,9 @@ expect() { # expect admitted|refused WHY NAMESPACE POD [TEXT THAT THE REFUSAL MU
 }
 
 app=$(pod prod sample-app)
-tests=$(kubectl create --dry-run=client -o json -f analysis.yaml | jq -c --argjson rollout "$(rollout prod sample-app)" '
-  ([.spec.args[] | {name, value: (.value // "")}] + $rollout.spec.strategy.blueGreen.prePromotionAnalysis.args | map({key: .name, value}) | from_entries) as $args
+tests=$(sed 's/@CANARY_MEASUREMENTS@/1/' analysis.yaml | kubectl create --dry-run=client -o json -f - | jq -sc --argjson rollout "$(rollout prod sample-app)" '
+  (.[] | .items[]? // . | select(.metadata.name == "post-deploy"))
+  | ([.spec.args[] | {name, value: (.value // "")}] + [$rollout.spec.strategy.canary.steps[].analysis // empty | select(.templates[0].templateName == "post-deploy").args[]] | map({key: .name, value}) | from_entries) as $args
   | .spec.metrics[0].provider.job.spec.template | {apiVersion: "v1", kind: "Pod", metadata: (.metadata + {name: "admission-test"}), spec}
   | walk(if type == "string" then reduce ($args | to_entries[]) as {$key, $value} (.; split("{{args.\($key)}}") | join($value)) else . end)')
 with_image() { jq -c --arg image "$1" '.spec.containers[0].image = $image' <<<"$app"; }

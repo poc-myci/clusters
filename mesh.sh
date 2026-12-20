@@ -30,5 +30,15 @@ install istio-base base
 install istiod istiod --set profile=ambient --set "meshConfig.trustDomain=$environment.poc-myci"
 install istio-cni cni --set profile=ambient --set "global.platform=$platform"
 install ztunnel ztunnel --set "trustDomain=$environment.poc-myci"
-kubectl apply -f mesh.yaml
+sed "s/@ENVIRONMENT@/$environment/g" mesh.yaml | kubectl apply -f -
+if ! kubectl get secret -n ingress certificate >/dev/null 2>&1; then # nobody signs it, so browsers warn about it
+  work=$(mktemp -d)
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=$environment.localhost" \
+    -addext "subjectAltName=DNS:*.$environment.localhost" -keyout "$work/key" -out "$work/certificate" 2>/dev/null
+  kubectl create secret tls certificate -n ingress --key "$work/key" --cert "$work/certificate"
+  rm -r "$work"
+fi
+kubectl apply -f prometheus.yaml
 kubectl wait -n waypoint --for=condition=Programmed gateway/waypoint --timeout=180s
+kubectl wait -n ingress --for=condition=Programmed gateway/ingress --timeout=180s
+kubectl rollout status -n monitoring deployment/prometheus --timeout=180s

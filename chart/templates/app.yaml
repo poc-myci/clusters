@@ -6,7 +6,16 @@
 {{- end }}
 {{- $labels := printf "{ app: %s }" (quote .app) }}
 {{- $preview := printf "%s-preview" .app }}
-# Users reach the first Service. The second one is for the tests of a new version.
+{{- $tests := printf "%s-tests" .app }}
+# The app and its tests each have an account, so that others in the mesh can tell them apart. The pods get no token of it.
+{{- range list .app $tests }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: {{ quote . }}, namespace: {{ $namespace }}, labels: {{ $labels }} }
+automountServiceAccountToken: false
+{{- end }}
+# Others call the first Service. The second one has only a new version, and is for its tests.
 {{- range list .app $preview }}
 ---
 apiVersion: v1
@@ -14,8 +23,28 @@ kind: Service
 metadata: { name: {{ quote . }}, namespace: {{ $namespace }}, labels: {{ $labels }} }
 spec:
   selector: {{ $labels }}
-  ports: [{ port: {{ $.Values.port }} }]
+  ports: [{ port: {{ $.Values.port }}, appProtocol: http }]
 {{- end }}
+---
+# Splits the traffic to the first Service, from users and from other apps. Argo Rollouts changes the weights.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: {{ quote .app }}, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  parentRefs: [{ group: "", kind: Service, name: {{ quote .app }}, port: {{ .port }} }]
+  rules:
+    - backendRefs:
+        - { name: {{ quote .app }}, port: {{ .port }}, weight: 100 }
+        - { name: {{ $preview }}, port: {{ .port }}, weight: 0 }
+---
+# Lets users in. The gateway is in mesh.yaml.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: {{ .app }}-public, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  parentRefs: [{ name: ingress, namespace: ingress, sectionName: https }]
+  hostnames: [{{ .app }}.{{ .environment }}.localhost]
+  rules: [{ backendRefs: [{ name: {{ quote .app }}, port: {{ .port }} }] }]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
@@ -42,23 +71,36 @@ spec:
   # 1970s. All pods are newer, so none of them restarts.
   restartAt: {{ dateInZone "2006-01-02T15:04:05Z" (regexReplaceAll "[^0-9]" (toJson . | sha256sum) "" | printf "1%s" | trunc 9 | int64) "UTC" | quote }}
   selector: { matchLabels: {{ $labels }} }
+  # A rollback puts an old release back, which worked before. Users should not wait for the steps below.
+  rollbackWindow: { revisions: 5 }
   strategy:
-    blueGreen:
-      activeService: {{ quote .app }}
-      previewService: {{ $preview }}
-      {{- with .postDeploy }}
-      # Users reach the new version only after this.
-      prePromotionAnalysis:
-        templates: [{ templateName: post-deploy, clusterScope: true }] # analysis.yaml
-        args:
-          - { name: image, value: {{ quote $.Values.image }} }
-          - { name: script, value: {{ toJson .run }} }
-          - { name: url, value: "http://{{ $preview }}:{{ $.Values.port }}" }
-          - { name: seconds, value: "{{ mul .timeoutMinutes 60 }}" }
-          {{- with $.Values.promotion }}
-          - { name: promotion, value: {{ toJson . }} }
-          {{- end }}
-      {{- end }}
+    canary:
+      stableService: {{ quote .app }}
+      canaryService: {{ $preview }}
+      trafficRouting: { plugins: { argoproj-labs/gatewayAPI: { httpRoute: {{ quote .app }}, namespace: {{ $namespace }} } } }
+      # There is no pause in these steps. Argo CD would call the app suspended, and not wait for the end.
+      steps:
+        - setCanaryScale: { replicas: 1 } # no traffic yet
+        {{- with .postDeploy }}
+        - analysis:
+            templates: [{ templateName: post-deploy, clusterScope: true }] # analysis.yaml
+            args:
+              - { name: image, value: {{ quote $.Values.image }} }
+              - { name: account, value: {{ $tests }} }
+              - { name: script, value: {{ toJson .run }} }
+              - { name: url, value: "http://{{ $preview }}:{{ $.Values.port }}" }
+              - { name: seconds, value: "{{ mul .timeoutMinutes 60 }}" }
+              {{- with $.Values.promotion }}
+              - { name: promotion, value: {{ toJson . }} }
+              {{- end }}
+        {{- end }}
+        - setCanaryScale: { matchTrafficWeight: true }
+        {{- range list (ternary 10 25 (eq .environment "prod")) 50 }}
+        - setWeight: {{ . }}
+        - analysis:
+            templates: [{ templateName: users, clusterScope: true }]
+            args: [{ name: service, value: {{ $preview }} }, { name: namespace, value: {{ $namespace }} }]
+        {{- end }}
   template:
     metadata:
       labels: {{ $labels }}
@@ -69,6 +111,7 @@ spec:
         delivery/promotion: {{ toJson . }} # policy.yaml compares the pod with it
         {{- end }}
     spec:
+      serviceAccountName: {{ quote .app }}
       automountServiceAccountToken: false
       containers:
         - name: app
@@ -117,6 +160,7 @@ spec:
       annotations: { delivery/promotion: {{ toJson . }} }
       {{- end }}
     spec:
+      serviceAccountName: {{ $tests }}
       automountServiceAccountToken: false
       restartPolicy: Never
       activeDeadlineSeconds: {{ mul .postDeploy.timeoutMinutes 60 }}
@@ -125,7 +169,7 @@ spec:
           image: {{ quote .image }}
           {{- include "security" . | nindent 10 }}
           command: [sh, -c, {{ toJson .postDeploy.run }}]
-          env: [{ name: APP_URL, value: "http://{{ .app }}:{{ .port }}" }]
+          env: [{ name: APP_URL, value: "http://{{ $preview }}:{{ .port }}" }]
 {{- end }}
 {{- end }}
 {{- end }}
