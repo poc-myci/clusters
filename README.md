@@ -49,7 +49,7 @@ The image policy can see a pod or the content of a signature, but not both. So t
 
 A merge changes no cluster. After it, run `up.sh` again for dev, then staging, then prod, and check each before the next.
 
-A change of the chart needs one more step, because each environment names the commit that it takes the chart from:
+A change of `chart/` or `cluster-apps/` needs one more step, because each environment names the commit that it takes them from:
 
 1. Merge the change. Use a merge commit, so that the commit stays in `main`.
 2. Put that commit in `chart-versions` for dev, in a second pull request. Run `up.sh` for dev, and release `sample-app`.
