@@ -1,0 +1,12 @@
+# Argo Rollouts, with the plugin that splits traffic through the Gateway API. It comes from an image and not from a
+# download, because the controller does not start when a download fails.
+controller:
+  replicas: 1
+  initContainers:
+    - name: gateway-api-plugin
+      image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0@sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+      command: [cp, /bin/rollouts-plugin-trafficrouter-gatewayapi, /plugins/gateway-api]
+      volumeMounts: [{ name: plugins, mountPath: /plugins }]
+  trafficRouterPlugins: [{ name: argoproj-labs/gatewayAPI, location: "file:///plugins/gateway-api" }]
+  volumes: [{ name: plugins, emptyDir: {} }]
+  volumeMounts: [{ name: plugins, mountPath: /plugins }]

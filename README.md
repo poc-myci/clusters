@@ -10,8 +10,9 @@ What a cluster of the [delivery platform](https://github.com/poc-myci/delivery) 
 | `analysis.yaml` | Runs an app's tests against a new version, before users reach it. The chart names it |
 | `cluster-apps/` | The apps of one environment: a namespace for each, its chart and its record, where it may deploy, and which kinds |
 | `argocd-apps.yaml` | Lets Argo CD fill in `cluster-apps/` from the registry in `delivery`, so a new app appears by itself |
-| `argocd-values.yaml` | The settings of Argo CD |
+| `argocd-values.yaml`, `argo-rollouts-values.yaml` | The settings of Argo CD and Argo Rollouts |
 | `setup.sh` | Installs the policy |
+| `mesh.sh`, `mesh.yaml` | Installs Istio, which will split traffic and prove which app calls. No app uses it yet. See the [plan](https://github.com/poc-myci/delivery/blob/main/docs/service-mesh.md) |
 | `argocd.sh` | Installs Argo CD, which runs what `gitops` says, and Argo Rollouts, which lets users reach a new version only after its tests |
 | `test.sh` | Tries good and bad images and settings in a prod cluster |
 | `test-releases.sh` | Releases small apps in a temporary cluster. Bad releases must not reach users |
