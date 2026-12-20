@@ -39,6 +39,15 @@ spec:
         - { group: "", kind: Service, name: {{ quote .app }}, port: {{ .port }}, weight: 100 }
         - { group: "", kind: Service, name: {{ $preview }}, port: {{ .port }}, weight: 0 }
 ---
+# Only the tests of the app reach a new version directly.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: tests, namespace: {{ $namespace }}, labels: {{ $labels }} }
+spec:
+  targetRefs: [{ group: "", kind: Service, name: {{ $preview }} }]
+  action: ALLOW
+  rules: [{ from: [{ source: { principals: ["{{ .environment }}.poc-myci/ns/{{ $namespace }}/sa/{{ $tests }}"] } }] }]
+---
 {{- if or (not .access) (and .access .access.public) }}
 # Lets users in. The gateway is in mesh.yaml.
 apiVersion: gateway.networking.k8s.io/v1
@@ -80,15 +89,6 @@ spec:
   rules: [{ from: [{ source: { principals: {{ toJson $callers }} } }] }]
 ---
 {{- end }}
-# Only the tests of the app reach a new version directly.
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: { name: tests, namespace: {{ $namespace }}, labels: {{ $labels }} }
-spec:
-  targetRefs: [{ group: "", kind: Service, name: {{ $preview }} }]
-  action: ALLOW
-  rules: [{ from: [{ source: { principals: ["{{ $.Values.environment }}.poc-myci/ns/{{ $namespace }}/sa/{{ $tests }}"] } }] }]
----
 {{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
