@@ -84,4 +84,25 @@ refuse "an image that may run as root" "$app" 'del(.spec.containers[0].securityC
 refuse "a container that allows root" "$app" '.spec.containers[0].securityContext.runAsNonRoot = false' "runAsNonRoot"
 refuse "an init container that may run as root" "$app" '.spec.initContainers = [.spec.containers[0] | del(.readinessProbe, .securityContext) | .name = "init"]' "runAsNonRoot"
 refuse "tests that may run as root" "$tests" 'del(.spec.containers[0].securityContext)' "runAsNonRoot"
+
+# Who may call an app. The release in prod says nothing about it yet, or it does: take what the chart makes of it
+made=$(curl -sSf https://raw.githubusercontent.com/poc-myci/gitops/main/releases/prod/sample-app.yaml |
+  sed 's/^version: 2$/version: 3\naccess: { public: false, callers: [] }/' |
+  helm template sample-app chart --namespace sample-app-prod --values - | kubectl create --dry-run=client -o json -f - | jq -sc '[.[] | .items[]? // .]')
+list=$(jq -c '.[] | select(.kind == "ReplicaSet") | .metadata.name = "callers-test"' <<<"$made")
+says() { jq -c --arg callers "$1" '.spec.template.metadata.annotations["delivery/callers"] = $callers' <<<"$list"; }
+replicaset() { # replicaset admitted|refused WHY REPLICASET
+  local output result
+  if output=$(kubectl create --dry-run=server -f - <<<"$3" 2>&1); then result=admitted; else result=refused; fi
+  if [ "$result" = "$1" ] && { [ "$1" = admitted ] || grep -qF "failed policy: settings" <<<"$output"; }; then echo "ok    $result: $2"; else echo "FAIL  $result, expected $1: $2"; echo "$output" | cut -c1-900; failed=1; fi
+}
+replicaset admitted "the callers that were signed" "$list"
+replicaset refused "callers that nobody signed" "$(says prod.poc-myci/ns/hostile-app-prod/sa/hostile-app)"
+replicaset refused "the signed callers, with pods" "$(jq -c '.spec.replicas = 1' <<<"$list")"
+replicaset refused "callers without a promotion" "$(jq -c 'del(.spec.template.metadata.annotations["delivery/promotion"])' <<<"$list")"
+refuse "an app that says who may call it" "$app" '.metadata.annotations["delivery/callers"] = ""' "failed policy: settings"
+policy='{"apiVersion":"security.istio.io/v1","kind":"AuthorizationPolicy","metadata":{"name":"NAME","namespace":"sample-app-prod"},"spec":{"action":"ALLOW","rules":[{"from":[{"source":{"principals":["prod.poc-myci/ns/hostile-app-prod/sa/hostile-app"]}}]}]}}'
+for name in callers another; do
+  if output=$(kubectl create --dry-run=server -f - <<<"${policy/NAME/$name}" 2>&1) || ! grep -qE "(signed|known)-callers" <<<"$output"; then echo "FAIL  a policy \"$name\" with callers that nobody signed: $output"; failed=1; else echo "ok    refused: a policy \"$name\" with callers that nobody signed"; fi
+done
 exit $failed

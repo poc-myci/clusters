@@ -32,7 +32,7 @@ spec:
   sourceRepos: [{{ $.Values.clusters }}, {{ $.Values.gitops }}]
   destinations: [{ server: https://kubernetes.default.svc, namespace: {{ $namespace }} }]
   clusterResourceWhitelist: []
-  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ServiceAccount }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }, { group: gateway.networking.k8s.io, kind: HTTPRoute }]
+  namespaceResourceWhitelist: [{ group: argoproj.io, kind: Rollout }, { group: "", kind: Service }, { group: "", kind: ServiceAccount }, { group: "", kind: ConfigMap }, { group: batch, kind: Job }, { group: gateway.networking.k8s.io, kind: HTTPRoute }, { group: security.istio.io, kind: AuthorizationPolicy }, { group: apps, kind: ReplicaSet }]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
