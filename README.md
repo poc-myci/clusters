@@ -39,6 +39,14 @@ The browser warns about the certificate, because `mesh.sh` made it and nobody si
 
 Argo CD looks for changes in `gitops` about every 30 seconds. It reports each result as a commit status there, and a release waits for that. So the cluster of an environment has to run while an app is released to it.
 
+The mesh gives every workload a certificate that lasts a day, and renews it on a timer. A machine that sleeps longer than that wakes with certificates that have run out, and calls fail with `certificate expired`. Restart the mesh's own parts:
+
+```sh
+kubectl rollout restart -n istio-system daemonset/ztunnel
+kubectl rollout restart -n waypoint deployment/waypoint
+kubectl rollout restart -n ingress deployment/ingress-istio
+```
+
 ## Which branches
 
 Prod admits only images from a push to `main` or to a `release/` branch. GitHub itself signs the branch and the event in the provenance of the image, so the cluster does not have to trust `delivery` for it. Dev and staging admit images from every branch.
